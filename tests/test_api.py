@@ -111,3 +111,40 @@ def test_forecast_bars_and_reward_risk():
     bull = run_scenario(ScenarioInputs.create(185, 28, 4.5, "Steady Rise", "1M"))["analysis"]
     assert bull["reward_risk"]["ratio"] == pytest.approx(bull["max_profit"] / bull["max_loss"], rel=1e-3)
     json.dumps(d)  # fully serialisable
+
+
+def test_search_offline_matches_quick_picks(client):
+    res = client.get("/api/search", params={"q": "micro"}).json()["results"]
+    assert [r["symbol"] for r in res] == ["MSFT"]
+    assert res[0]["name"] == "Microsoft" and res[0]["exchange"] == "NASDAQ"
+    assert client.get("/api/search", params={"q": "nv"}).json()["results"][0]["symbol"] == "NVDA"
+    assert client.get("/api/search", params={"q": ""}).json() == {"results": []}
+
+
+def test_unknown_symbol_is_404_but_quick_picks_fall_back(monkeypatch):
+    import data_loader
+
+    monkeypatch.delenv("TRADE_LAB_OFFLINE", raising=False)
+    clear_snapshot_cache()
+
+    def no_data(symbol):
+        raise data_loader.TickerNotFound(symbol)
+
+    monkeypatch.setattr(data_loader, "_fetch_live", no_data)
+    c = TestClient(app)
+    r = c.get("/api/quote/ZZZQXQ")
+    assert r.status_code == 404 and "ZZZQXQ" in r.json()["detail"]
+    ok = c.get("/api/quote/AAPL")
+    assert ok.status_code == 200 and ok.json()["is_live"] is False and ok.json()["name"] == "Apple"
+    clear_snapshot_cache()
+
+
+def test_network_failure_still_falls_back(monkeypatch):
+    import data_loader
+
+    monkeypatch.delenv("TRADE_LAB_OFFLINE", raising=False)
+    clear_snapshot_cache()
+    monkeypatch.setattr(data_loader, "_fetch_live", lambda s: (_ for _ in ()).throw(ConnectionError("down")))
+    r = TestClient(app).get("/api/quote/AMD")
+    assert r.status_code == 200 and r.json()["is_live"] is False
+    clear_snapshot_cache()

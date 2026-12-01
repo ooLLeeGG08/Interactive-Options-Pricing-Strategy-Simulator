@@ -63,6 +63,26 @@ class MarketSnapshot:
     is_live: bool
     note: str
     history: tuple[float, ...] = ()  # recent daily closes (live data only)
+    name: str = ""
+    exchange: str = ""
+    not_found: bool = False  # Yahoo answered but has no data for this symbol
+
+
+class TickerNotFound(LookupError):
+    """Yahoo Finance returned no price history for the symbol."""
+
+
+_EXCHANGE_NAMES = {
+    "NasdaqGS": "NASDAQ", "NasdaqGM": "NASDAQ", "NasdaqCM": "NASDAQ", "NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ",
+    "NYQ": "NYSE", "NYSE": "NYSE", "NYSEArca": "NYSE Arca", "PCX": "NYSE Arca", "NYSE American": "NYSE American",
+    "ASE": "NYSE American", "BATS": "Cboe BZX", "BTS": "Cboe BZX", "Cboe US": "Cboe BZX", "BATS Trading": "Cboe BZX",
+}
+
+
+def exchange_label(raw: str | None) -> str:
+    """Friendly exchange name ("NasdaqGS" -> "NASDAQ")."""
+    raw = (raw or "").strip()
+    return _EXCHANGE_NAMES.get(raw, raw)
 
 
 def normalize_ticker(raw: str | None) -> str:
@@ -92,7 +112,10 @@ def fallback_snapshot(ticker: str, reason: str) -> MarketSnapshot:
     """Return curated defaults for ``ticker`` (or the AAPL defaults if unknown)."""
     pick = QUICK_PICKS.get(ticker)
     if pick is not None:
-        return MarketSnapshot(ticker, pick.price, pick.volatility, False, f"Using offline sample data for {ticker} ({reason}).")
+        return MarketSnapshot(
+            ticker, pick.price, pick.volatility, False, f"Using offline sample data for {ticker} ({reason}).",
+            name=pick.name, exchange=pick.exchange,
+        )
     base = QUICK_PICKS[DEFAULT_TICKER]
     return MarketSnapshot(
         ticker or DEFAULT_TICKER,
@@ -126,9 +149,10 @@ def _fetch_live(ticker: str) -> MarketSnapshot:
 
     _use_writable_yf_cache(yf)
 
-    history = yf.Ticker(ticker).history(period="3mo", interval="1d", auto_adjust=True, timeout=6)
+    tk = yf.Ticker(ticker)
+    history = tk.history(period="3mo", interval="1d", auto_adjust=True, timeout=6)
     if history is None or history.empty or "Close" not in history:
-        raise ValueError("no price history returned")
+        raise TickerNotFound(ticker)
     closes = history["Close"].to_numpy(dtype=float)
     closes = closes[np.isfinite(closes) & (closes > 0)]
     if closes.size < VOL_WINDOW_DAYS // 2:
@@ -136,8 +160,16 @@ def _fetch_live(ticker: str) -> MarketSnapshot:
     price = float(closes[-1])
     vol = min(max(realized_volatility(closes), MIN_VOL), MAX_VOL)
     recent = tuple(round(float(c), 2) for c in closes[-HISTORY_DAYS:])
+    try:
+        meta = tk.history_metadata or {}
+    except Exception:
+        meta = {}
+    pick = QUICK_PICKS.get(ticker)
+    name = str(meta.get("longName") or meta.get("shortName") or (pick.name if pick else ""))
+    exchange = exchange_label(meta.get("fullExchangeName") or meta.get("exchangeName")) or (pick.exchange if pick else "")
     return MarketSnapshot(
-        ticker, round(price, 2), vol, True, f"Live {ticker} price and 30-day volatility from Yahoo Finance.", recent
+        ticker, round(price, 2), vol, True, f"Live {ticker} price and 30-day volatility from Yahoo Finance.", recent,
+        name=name, exchange=exchange,
     )
 
 
@@ -154,6 +186,11 @@ def load_market_snapshot(ticker: str) -> MarketSnapshot:
         return fallback_snapshot(symbol, "offline mode")
     try:
         return _fetch_live(symbol)
+    except TickerNotFound:
+        logger.info("Yahoo has no data for %s", symbol)
+        snap = fallback_snapshot(symbol, "symbol not found")
+        # Quick picks keep working on their sample data; anything else is reported as not found.
+        return snap if symbol in QUICK_PICKS else MarketSnapshot(**{**snap.__dict__, "not_found": True})
     except Exception as exc:  # network errors, rate limits, parsing issues...
         logger.info("Live data unavailable for %s: %s", symbol, exc)
         return fallback_snapshot(symbol, "live data unavailable")
@@ -196,3 +233,70 @@ def exchange_for(ticker: str) -> str:
     """Listing exchange for known quick picks ('' when unknown)."""
     pick = QUICK_PICKS.get(normalize_ticker(ticker))
     return pick.exchange if pick else ""
+
+
+# --------------------------------------------------------------------------- #
+# Symbol search
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class SymbolMatch:
+    symbol: str
+    name: str
+    exchange: str
+    kind: str  # "Stock" or "ETF"
+
+
+_SEARCH_TTL_SECONDS = 600.0
+_search_cache: dict[str, tuple[float, list[SymbolMatch]]] = {}
+
+
+def _quick_pick_matches(query: str, limit: int) -> list[SymbolMatch]:
+    q = query.strip().upper()
+    hits = [
+        SymbolMatch(t, p.name, p.exchange, "ETF" if t == "SPY" else "Stock")
+        for t, p in QUICK_PICKS.items()
+        if t.startswith(q) or q in p.name.upper()
+    ]
+    return hits[:limit]
+
+
+def search_symbols(query: str, limit: int = 8) -> list[SymbolMatch]:
+    """US-listed stocks and ETFs matching a symbol or company name.
+
+    Uses Yahoo Finance search; offline or on failure, matches the quick picks.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    key = q.lower()
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _search_cache.get(key)
+        if hit and now - hit[0] < _SEARCH_TTL_SECONDS:
+            return hit[1][:limit]
+    if offline_mode():
+        return _quick_pick_matches(q, limit)
+    try:
+        import yfinance as yf
+
+        _use_writable_yf_cache(yf)
+        quotes = yf.Search(q, max_results=20, news_count=0, timeout=6).quotes or []
+    except Exception as exc:
+        logger.info("Symbol search failed for %r: %s", q, exc)
+        return _quick_pick_matches(q, limit)
+    results: list[SymbolMatch] = []
+    for item in quotes:
+        symbol = str(item.get("symbol") or "").upper()
+        kind = item.get("quoteType")
+        # US listings only: the simulator prices everything in dollars.
+        if kind not in ("EQUITY", "ETF") or not normalize_ticker(symbol) or "." in symbol or "=" in symbol or "^" in symbol:
+            continue
+        name = str(item.get("longname") or item.get("shortname") or symbol).strip()
+        exchange = exchange_label(item.get("exchDisp") or item.get("exchange"))
+        results.append(SymbolMatch(symbol, name, exchange, "ETF" if kind == "ETF" else "Stock"))
+        if len(results) >= limit:
+            break
+    results.sort(key=lambda m: m.symbol != q.upper())  # exact symbol match first, otherwise Yahoo's order
+    with _cache_lock:
+        _search_cache[key] = (now, results)
+    return results

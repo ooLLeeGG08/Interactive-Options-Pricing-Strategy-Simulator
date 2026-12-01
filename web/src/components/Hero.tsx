@@ -1,16 +1,17 @@
 import { Search } from "lucide-react";
-import { forwardRef, useState } from "react";
-import type { Meta, PriceStatus, Quote, SimResult } from "../api";
+import type { PriceStatus, Quote, SimResult } from "../api";
 import { moodLabel, pct, splitUsd, usd, whenLabel } from "../format";
 import { PayoffChart } from "./charts";
 import { PriceEdit, StatusPill } from "./ui";
+import { TickerSearch } from "./TickerSearch";
 
 interface HeroProps {
   quote: Quote | null;
   data: SimResult | null;
   compact: boolean;
   title: string;
-  quickPicks: Meta["quick_picks"];
+  /** Your tickers: shown as chips while the search box is focused. */
+  quickPicks: string[];
   onSearch: (ticker: string) => Promise<void>;
   onTarget: (price: number) => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
@@ -21,13 +22,15 @@ interface HeroProps {
 export function Hero({ quote, data, compact, title, quickPicks, onSearch, onTarget, searchRef, status, onPrice }: HeroProps) {
   return (
     <header
-      className="on-dark relative overflow-hidden px-5 pb-12 text-white"
+      className="on-dark relative px-5 pb-12 text-white"
       style={{
         background: "linear-gradient(180deg, #070D19 0%, #0F2342 65%, #163A5F 100%)",
         paddingTop: "max(env(safe-area-inset-top), 16px)",
       }}
     >
-      <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-cyan/10 blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full bg-cyan/10 blur-3xl" />
+      </div>
       <TopBar quote={quote} status={status} onSearchClick={() => searchRef.current?.focus()} />
 
       {compact ? (
@@ -60,7 +63,9 @@ export function Hero({ quote, data, compact, title, quickPicks, onSearch, onTarg
         </>
       )}
 
-      <SearchRow quickPicks={quickPicks} onSearch={onSearch} ref={searchRef} />
+      <div className="mt-5">
+        <TickerSearch ref={searchRef} variant="mobile" quickPicks={quickPicks} onPick={onSearch} />
+      </div>
     </header>
   );
 }
@@ -163,93 +168,3 @@ export function HeroStats({ data }: { data: SimResult | null }) {
     </dl>
   );
 }
-
-interface SearchRowProps {
-  quickPicks: Meta["quick_picks"];
-  onSearch: (ticker: string) => Promise<void>;
-}
-
-const SearchRow = forwardRef<HTMLInputElement, SearchRowProps>(function SearchRow({ quickPicks, onSearch }, ref) {
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-
-  async function submit(ticker: string) {
-    const t = ticker.trim().toUpperCase();
-    if (!t) {
-      setError("Type a ticker symbol first, for example NVDA.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await onSearch(t);
-      setText("");
-      setOpen(false);
-      (ref as React.RefObject<HTMLInputElement>).current?.blur();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't load that ticker. Check the symbol and try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="mt-5">
-      <div className="flex gap-2.5">
-        <form
-          role="search"
-          className="relative flex-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit(text);
-          }}
-        >
-          <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 z-10 -translate-y-1/2 text-slate-400" />
-          <label htmlFor="ticker-search" className="sr-only">
-            Ticker symbol
-          </label>
-          <input
-            ref={ref}
-            id="ticker-search"
-            name="ticker"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onFocus={() => setOpen(true)}
-            onBlur={() => setOpen(false)}
-            placeholder="Search ticker, e.g. NVDA…"
-            autoComplete="off"
-            autoCapitalize="characters"
-            spellCheck={false}
-            enterKeyHint="search"
-            maxLength={12}
-            aria-describedby={error ? "ticker-error" : undefined}
-            aria-invalid={error ? true : undefined}
-            className="h-12 w-full rounded-full bg-white/10 pl-11 pr-4 text-[15px] text-white placeholder-slate-400 backdrop-blur-md transition-[color,background-color,border-color] duration-200 focus:bg-white/15"
-          />
-          <span role="status" className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-slate-300">{busy ? "Loading…" : ""}</span>
-        </form>
-      </div>
-      <p id="ticker-error" role="alert" className={`mt-2 px-2 text-xs text-red-300 ${error ? "" : "hidden"}`}>
-        {error}
-      </p>
-      {open && (
-        <div className="no-scrollbar mt-2 flex gap-2 overflow-x-auto py-1" aria-label="Popular tickers">
-          {quickPicks.map((q) => (
-            <button
-              key={q.ticker}
-              type="button"
-              translate="no"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void submit(q.ticker)}
-              className="h-9 shrink-0 rounded-full border border-white/15 px-3.5 text-xs font-semibold text-slate-200 transition-[color,background-color,border-color] duration-200 hover:bg-white/10"
-            >
-              {q.ticker}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-});

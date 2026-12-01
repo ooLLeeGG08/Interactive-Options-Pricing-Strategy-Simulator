@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { ChartArea, ChartCandlestick, Search, X } from "lucide-react";
+import { ChartArea, ChartCandlestick, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fetchQuote, type Meta, type PresetResult, type PriceStatus, type Quote, type SimResult } from "../api";
 import { pct, SHORT_OUTLOOK, splitUsd, strikeLabel, usd, whenLabel } from "../format";
@@ -7,6 +7,7 @@ import { ForecastChart, PayoffChart, Sparkline } from "./charts";
 import { HeroStats } from "./Hero";
 import { ControlCard, RewardCard } from "./Simulator";
 import { OUTLOOK_ICON } from "./Tabs";
+import { TickerSearch } from "./TickerSearch";
 import { Card, CardTitle, PriceEdit, StatusPill } from "./ui";
 
 export type Tab = "sim" | "watch" | "scen" | "pro";
@@ -46,6 +47,9 @@ export interface DesktopProps {
   onChartMode: () => void;
   status: PriceStatus | null;
   onPrice: (spot: number) => void;
+  /** Watchlist: default tickers then the ones the user searched for. */
+  watchlist: { ticker: string; removable: boolean }[];
+  onRemoveTicker: (ticker: string) => void;
   /** Scenarios list for the drawer; `close` dismisses the drawer. */
   scenariosPanel: (close: () => void) => React.ReactNode;
 }
@@ -109,7 +113,7 @@ function TopBar(p: DesktopProps) {
           </span>
         )}
 
-        <DesktopSearch quickPicks={p.meta?.quick_picks ?? []} active={q?.ticker ?? ""} onSearch={p.onSearch} />
+        <DesktopSearch tickers={p.watchlist.map((w) => w.ticker)} defaults={(p.meta?.quick_picks ?? []).slice(0, 4).map((x) => x.ticker)} active={q?.ticker ?? ""} onSearch={p.onSearch} />
 
         <nav aria-label="Main" className="ml-auto flex shrink-0 items-center gap-1">
           {p.nav.map(({ id, label, icon: Icon }) => {
@@ -139,81 +143,30 @@ function TopBar(p: DesktopProps) {
   );
 }
 
-function DesktopSearch({ quickPicks, active, onSearch }: { quickPicks: Meta["quick_picks"]; active: string; onSearch: (t: string) => Promise<void> }) {
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(t: string) {
-    const ticker = t.trim().toUpperCase();
-    if (!ticker) {
-      setError("Type a ticker symbol first, for example NVDA.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await onSearch(ticker);
-      setText("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn’t load that ticker. Check the symbol and try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function DesktopSearch({ tickers, defaults, active, onSearch }: { tickers: string[]; defaults: string[]; active: string; onSearch: (t: string) => Promise<void> }) {
+  const [chipError, setChipError] = useState("");
   return (
     <div className="relative flex min-w-0 items-center gap-2">
-      <form
-        role="search"
-        className="relative"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit(text);
-        }}
-      >
-        <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-slate-400" />
-        <label htmlFor="desk-search" className="sr-only">
-          Ticker symbol
-        </label>
-        <input
-          id="desk-search"
-          name="ticker"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={busy ? "Loading…" : "Search ticker…"}
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          enterKeyHint="search"
-          maxLength={12}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "desk-search-error" : undefined}
-          className="h-10 w-52 rounded-full bg-white/10 pl-10 pr-4 text-sm text-white placeholder-slate-400 transition-[color,background-color,border-color] duration-200 focus:bg-white/15 2xl:w-80"
-        />
-        <span role="status" className="sr-only">
-          {busy ? "Loading ticker…" : ""}
-        </span>
-      </form>
+      <TickerSearch variant="desktop" quickPicks={tickers} onPick={onSearch} />
       <div className="hidden items-center gap-1.5 min-[1400px]:flex" aria-label="Popular tickers">
-        {quickPicks.slice(0, 4).map((q) => (
+        {defaults.map((ticker) => (
           <button
-            key={q.ticker}
+            key={ticker}
             type="button"
             translate="no"
-            aria-pressed={q.ticker === active}
-            onClick={() => void submit(q.ticker)}
+            aria-pressed={ticker === active}
+            onClick={() => onSearch(ticker).then(() => setChipError("")).catch((e) => setChipError(e instanceof Error ? e.message : "Couldn’t load that ticker."))}
             className={`h-8 rounded-full px-3 text-xs font-semibold transition-[color,background-color,border-color] duration-200 ${
-              q.ticker === active ? "bg-white text-ink" : "border border-white/15 text-slate-300 hover:bg-white/10"
+              ticker === active ? "bg-white text-ink" : "border border-white/15 text-slate-300 hover:bg-white/10"
             }`}
           >
-            {q.ticker}
+            {ticker}
           </button>
         ))}
       </div>
-      {error && (
-        <p id="desk-search-error" role="alert" className="absolute left-0 top-12 z-50 w-72 rounded-xl bg-ink px-3 py-2 text-xs text-red-200 shadow-lg">
-          {error}
+      {chipError && (
+        <p role="alert" className="absolute left-0 top-12 z-50 w-72 rounded-xl bg-ink px-3 py-2 text-xs text-red-200 shadow-lg">
+          {chipError}
         </p>
       )}
     </div>
@@ -229,7 +182,7 @@ function SimulatorGrid(p: GridProps) {
     <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
       <aside className="col-span-3 flex h-full min-h-0 flex-col gap-3 overflow-y-auto" aria-label="Strategies and watchlist">
         <OutlookRail data={p.data} meta={p.meta} value={p.outlook} onChange={p.onOutlook} />
-        <QuickWatchlist meta={p.meta} active={p.quote.ticker} onPick={p.onSearch} />
+        <QuickWatchlist meta={p.meta} items={p.watchlist} active={p.quote} onPick={p.onSearch} onRemove={p.onRemoveTicker} />
       </aside>
 
       <section className="col-span-5 flex h-full min-h-0 flex-col gap-3 xl:col-span-6" aria-label="Chart and analytics">
@@ -327,59 +280,88 @@ function OutlookRail({ data, meta, value, onChange }: { data: SimResult; meta: M
   );
 }
 
-function QuickWatchlist({ meta, active, onPick }: { meta: Meta; active: string; onPick: (t: string) => Promise<void> }) {
+function QuickWatchlist({
+  meta,
+  items,
+  active,
+  onPick,
+  onRemove,
+}: {
+  meta: Meta;
+  items: { ticker: string; removable: boolean }[];
+  active: Quote;
+  onPick: (t: string) => Promise<void>;
+  onRemove: (t: string) => void;
+}) {
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
+  const key = items.map((i) => i.ticker).join(",");
+
   useEffect(() => {
     let alive = true;
-    for (const q of meta.quick_picks.slice(0, 4)) {
-      fetchQuote(q.ticker)
-        .then((res) => alive && setQuotes((prev) => ({ ...prev, [q.ticker]: res })))
+    for (const { ticker } of items) {
+      if (quotes[ticker]) continue;
+      fetchQuote(ticker)
+        .then((res) => alive && setQuotes((prev) => ({ ...prev, [ticker]: res })))
         .catch(() => undefined);
     }
     return () => {
       alive = false;
     };
-  }, [meta]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const nameFor = (ticker: string) => quotes[ticker]?.name || meta.quick_picks.find((q) => q.ticker === ticker)?.name || (ticker === active.ticker ? active.name : "");
 
   return (
-    <Card className="min-h-0 flex-1 p-3.5">
+    <Card className="flex min-h-0 flex-1 flex-col p-3.5">
       <CardTitle aside={<span className="hidden text-[11px] text-slate-500 xl:inline">30-day trend</span>}>Quick Watchlist</CardTitle>
-      <ul className="-mx-1 space-y-0.5">
-        {meta.quick_picks.slice(0, 4).map((pick) => {
-          const q = quotes[pick.ticker];
+      <ul className="-mx-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
+        {items.map(({ ticker, removable }) => {
+          const q = ticker === active.ticker ? (quotes[ticker] ?? active) : quotes[ticker];
           const hist = q?.history ?? [];
           const change = hist.length > 1 ? (hist[hist.length - 1] / hist[0] - 1) * 100 : null;
-          const on = pick.ticker === active;
+          const on = ticker === active.ticker;
           return (
-            <li key={pick.ticker}>
+            <li key={ticker} className="group relative">
               <button
                 type="button"
-                onClick={() => void onPick(pick.ticker)}
+                onClick={() => void onPick(ticker).catch(() => undefined)}
                 aria-current={on ? "true" : undefined}
                 className={`flex h-11 w-full items-center gap-2 rounded-xl px-2 text-left transition-[color,background-color,border-color] duration-200 hover:bg-slate-50 ${on ? "bg-slate-100 ring-1 ring-slate-300" : ""}`}
               >
                 <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
                   <span className="text-sm font-semibold text-ink" translate="no">
-                    {pick.ticker}
+                    {ticker}
                   </span>
-                  <span className="hidden truncate text-[11px] text-slate-600 xl:inline">{pick.name}</span>
+                  <span className="hidden truncate text-[11px] text-slate-600 xl:inline">{nameFor(ticker)}</span>
                 </span>
                 {hist.length > 1 ? (
                   <Sparkline values={hist} positive={(change ?? 0) >= 0} />
                 ) : (
                   <span className="w-16 text-center text-[10px] text-slate-500">{q ? "Offline" : "…"}</span>
                 )}
-                <span className="w-[72px] shrink-0 text-right leading-tight">
+                <span className={`w-[72px] shrink-0 text-right leading-tight ${removable ? "transition-opacity duration-200 group-hover:opacity-0 group-focus-within:opacity-0" : ""}`}>
                   <span className="num block text-[13px] font-semibold text-ink">{q ? usd(q.price) : "—"}</span>
                   {change !== null && (
                     <span className={`num block text-[11px] font-medium ${change >= 0 ? "text-emerald-700" : "text-red-600"}`}>{pct(change)}</span>
                   )}
                 </span>
               </button>
+              {removable && (
+                <button
+                  type="button"
+                  onClick={() => onRemove(ticker)}
+                  aria-label={`Remove ${ticker} from watchlist`}
+                  className="absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-slate-500 opacity-0 transition-opacity duration-200 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              )}
             </li>
           );
         })}
       </ul>
+      <p className="mt-2 shrink-0 text-[11px] text-slate-500">Search any US stock above to add it here.</p>
     </Card>
   );
 }

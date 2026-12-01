@@ -12,6 +12,7 @@ export interface Meta {
 
 export interface Quote {
   ticker: string;
+  name: string;
   exchange: string;
   price: number;
   vol_pct: number;
@@ -164,3 +165,13 @@ export const simulate = (body: SimRequest, signal?: AbortSignal) =>
     body: JSON.stringify(body),
     signal,
   }).then((r) => asJson<SimResult>(r));
+
+export interface SymbolMatch {
+  symbol: string;
+  name: string;
+  exchange: string;
+  kind: "Stock" | "ETF";
+}
+
+export const searchSymbols = (q: string, signal?: AbortSignal) =>
+  fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal }).then((r) => asJson<{ results: SymbolMatch[] }>(r));

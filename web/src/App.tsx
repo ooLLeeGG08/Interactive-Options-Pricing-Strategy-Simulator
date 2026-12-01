@@ -58,6 +58,17 @@ function urlFor(state: { ticker?: string; outlook: string; tf: string; tab: Tab 
 const INITIAL = readUrl();
 
 const SAVED_KEY = "tradelab.saved.v1";
+const WATCH_KEY = "tradelab.watchlist.v1";
+const MAX_WATCH = 12;
+
+function loadWatch(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WATCH_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === "string").slice(0, MAX_WATCH) : [];
+  } catch {
+    return [];
+  }
+}
 const MAX_SAVED = 20;
 
 function loadSaved(): SavedScenario[] {
@@ -90,6 +101,7 @@ export default function App() {
   const [ticketOpen, setTicketOpen] = useState(false);
   const [ticketSaved, setTicketSaved] = useState(false);
   const [saved, setSaved] = useState<SavedScenario[]>(loadSaved);
+  const [added, setAdded] = useState<string[]>(loadWatch);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
 
   const applyQuote = useCallback((q: Quote, rate = DEFAULT_RATE) => {
@@ -151,6 +163,14 @@ export default function App() {
     if (!meta) return;
     window.history.replaceState(null, "", urlFor({ ticker: quote?.ticker, outlook, tf: timeframe, tab }));
   }, [meta, quote, outlook, timeframe, tab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WATCH_KEY, JSON.stringify(added));
+    } catch {
+      /* ignore */
+    }
+  }, [added]);
 
   useEffect(() => {
     try {
@@ -255,11 +275,23 @@ export default function App() {
 
   const removeScenario = (id: string) => setSaved((prev) => prev.filter((x) => x.id !== id));
 
+  const defaultTickers = (meta?.quick_picks ?? []).slice(0, 4).map((q) => q.ticker);
+
   const onSearch = async (ticker: string) => {
     const q = await fetchQuote(ticker);
     applyQuote(q, market?.rate ?? DEFAULT_RATE);
+    // Any stock you look up joins your watchlist (newest first), unless it's a default.
+    if (!defaultTickers.includes(q.ticker)) {
+      setAdded((prev) => [q.ticker, ...prev.filter((t) => t !== q.ticker)].slice(0, MAX_WATCH));
+    }
     goTab("sim");
   };
+
+  const removeTicker = (ticker: string) => setAdded((prev) => prev.filter((t) => t !== ticker));
+  const watchlist = [
+    ...defaultTickers.map((ticker) => ({ ticker, removable: false })),
+    ...added.filter((t) => !defaultTickers.includes(t)).map((ticker) => ({ ticker, removable: true })),
+  ];
 
   if (fatal) {
     return (
@@ -369,6 +401,8 @@ export default function App() {
           status={status}
           onPrice={onPrice}
           scenariosPanel={scenariosFor}
+          watchlist={watchlist}
+          onRemoveTicker={removeTicker}
         />
         {ticket}
         <div aria-live="polite" className="pointer-events-none fixed bottom-6 right-6 z-50">
@@ -386,7 +420,7 @@ export default function App() {
         data={data}
         compact={tab !== "sim"}
         title={TITLES[tab]}
-        quickPicks={meta?.quick_picks ?? []}
+        quickPicks={watchlist.map((w) => w.ticker)}
         onSearch={onSearch}
         onTarget={setTarget}
         searchRef={searchRef}

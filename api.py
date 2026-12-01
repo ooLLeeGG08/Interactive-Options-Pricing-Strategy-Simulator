@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from data_loader import DEFAULT_TICKER, QUICK_PICKS, exchange_for, get_market_snapshot, normalize_ticker
+from data_loader import DEFAULT_TICKER, QUICK_PICKS, exchange_for, get_market_snapshot, normalize_ticker, search_symbols
 from scenario import DEFAULT_SEED, IV_SHIFT_MAX, IV_SHIFT_MIN, PRESETS, TIMEFRAMES, ScenarioInputs, run_scenario
 from strategies import OUTLOOKS
 
@@ -62,14 +62,31 @@ def quote(ticker: str, refresh: bool = False) -> dict[str, Any]:
     if not normalize_ticker(ticker):
         raise HTTPException(status_code=422, detail="That doesn’t look like a ticker symbol. Try letters like AAPL.")
     snap = get_market_snapshot(ticker, refresh=refresh)
+    if snap.not_found:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Couldn’t find “{snap.ticker}”. Check the symbol, or pick one of the suggestions.",
+        )
     return {
         "ticker": snap.ticker,
-        "exchange": exchange_for(snap.ticker),
+        "name": snap.name,
+        "exchange": snap.exchange or exchange_for(snap.ticker),
         "price": snap.price,
         "vol_pct": round(snap.volatility * 100, 2),
         "is_live": snap.is_live,
         "note": snap.note,
         "history": list(snap.history),
+    }
+
+
+@app.get("/api/search")
+def search(q: str = "") -> dict[str, Any]:
+    """Stocks and ETFs matching a symbol or company name (for search suggestions)."""
+    q = q.strip()[:40]
+    return {
+        "results": [
+            {"symbol": m.symbol, "name": m.name, "exchange": m.exchange, "kind": m.kind} for m in search_symbols(q)
+        ]
     }
 
 
