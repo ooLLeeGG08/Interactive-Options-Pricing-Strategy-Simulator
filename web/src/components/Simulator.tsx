@@ -40,7 +40,7 @@ export function RewardCard({ data, wide = false }: { data: SimResult; wide?: boo
     { label: debit ? "Cost to Enter" : "Cash Received", value: usd(Math.abs(a.entry_cost)), tone: "text-ink" },
   ];
   return (
-    <Card className={wide ? "px-6 py-5" : ""}>
+    <Card className={wide ? "shrink-0 px-5 py-4" : ""}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <h2 className="text-[15px] font-semibold text-ink">{data.strategy.name}</h2>
         <InfoTip label={`What is a ${data.strategy.name}?`}>
@@ -52,12 +52,12 @@ export function RewardCard({ data, wide = false }: { data: SimResult; wide?: boo
           </span>
         )}
       </div>
-      <div className={`mt-4 flex items-center justify-between ${wide ? "gap-8" : "gap-4"}`}>
-        <dl className={`num grid flex-1 ${wide ? "grid-cols-3 gap-6" : "grid-cols-1 gap-3"}`}>
+      <div className={`flex items-center justify-between ${wide ? "mt-3 gap-4 xl:gap-8" : "mt-4 gap-4"}`}>
+        <dl className={`num grid min-w-0 flex-1 ${wide ? "grid-cols-1 gap-2 xl:grid-cols-3 xl:gap-6" : "grid-cols-1 gap-3"}`}>
           {stats.map((st) => (
-            <div key={st.label} className={wide ? "" : "flex items-baseline justify-between gap-3"}>
-              <dt className="text-sm text-slate-600">{st.label}</dt>
-              <dd className={`font-semibold ${st.tone} ${wide ? "mt-1 text-xl" : "text-[15px]"}`}>{st.value}</dd>
+            <div key={st.label} className={wide ? "flex items-baseline justify-between gap-3 xl:block" : "flex items-baseline justify-between gap-3"}>
+              <dt className="whitespace-nowrap text-sm text-slate-600">{st.label}</dt>
+              <dd className={`whitespace-nowrap font-semibold ${st.tone} ${wide ? "text-[15px] xl:mt-1 xl:text-xl" : "text-[15px]"}`}>{st.value}</dd>
             </div>
           ))}
         </dl>
@@ -71,9 +71,9 @@ function ProGreeksToggle({ data, onOpenPro }: { data: SimResult; onOpenPro?: () 
   const [open, setOpen] = useState(false);
   const g = data.greeks;
   const items = [
-    { label: "Net Delta", value: g.delta.toFixed(1), hint: `acts like ${Math.abs(g.delta) < 10 ? g.delta.toFixed(1) : Math.round(g.delta)} shares` },
-    { label: "Daily Theta", value: usd(g.theta, { signed: true }), hint: "per day that passes" },
-    { label: "1% Vega", value: usd(g.vega, { signed: true }), hint: "per point of IV" },
+    { label: "Net Delta", value: g.delta.toFixed(1), hint: `≈ ${Math.abs(g.delta) < 10 ? g.delta.toFixed(1) : Math.round(g.delta)} shares` },
+    { label: "Daily Theta", value: usd(g.theta, { signed: true }), hint: "per day" },
+    { label: "1% Vega", value: usd(g.vega, { signed: true }), hint: "per IV point" },
   ];
   return (
     <div className="mt-3 border-t border-slate-100 pt-2">
@@ -130,6 +130,8 @@ interface ControlsProps {
   children?: React.ReactNode;
   /** Opens the full Pro view (contracts, inputs, formulas). */
   onOpenPro?: () => void;
+  /** Desktop panel: tighter spacing and smaller preset chips. */
+  compact?: boolean;
 }
 
 export function ControlCard(p: ControlsProps) {
@@ -146,7 +148,7 @@ export function ControlCard(p: ControlsProps) {
         onChange={p.onTimeframe}
         options={Object.keys(p.timeframes).map((k) => ({ value: k, label: k }))}
       />
-      <div className="mt-4 space-y-2">
+      <div className={p.compact ? "mt-3 space-y-1" : "mt-4 space-y-2"}>
         <Slider
           label="Target Price ($)"
           value={p.target}
@@ -185,7 +187,7 @@ export function ControlCard(p: ControlsProps) {
             key={s.id}
             type="button"
             onClick={() => p.onPreset(s)}
-            className="h-11 shrink-0 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-[color,background-color,border-color] duration-200 hover:border-slate-300 hover:bg-slate-50"
+            className={`${p.compact ? "h-9 py-1.5" : "h-11"} shrink-0 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-[color,background-color,border-color] duration-200 hover:border-slate-300 hover:bg-slate-50`}
           >
             {s.label}
           </button>
@@ -193,7 +195,7 @@ export function ControlCard(p: ControlsProps) {
         <button
           type="button"
           onClick={p.onAllScenarios}
-          className="flex h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold text-royal transition-[color,background-color,border-color] duration-200 hover:bg-blue-50"
+          className={`flex ${p.compact ? "h-9" : "h-11"} shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold text-royal transition-[color,background-color,border-color] duration-200 hover:bg-blue-50`}
         >
           All <span className="num">{p.presets.length}</span> <ChevronRight size={14} aria-hidden="true" />
         </button>

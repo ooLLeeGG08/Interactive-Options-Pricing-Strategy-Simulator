@@ -55,18 +55,22 @@ export function DesktopApp(p: DesktopProps) {
   const ready = p.data && p.meta && p.quote;
 
   return (
-    <div className="min-h-screen bg-sheet font-sans text-ink">
+    <div className="flex h-screen flex-col overflow-hidden bg-sheet font-sans text-ink">
       <TopBar {...p} />
-      <main id="main" tabIndex={-1} className="mx-auto max-w-[1440px] p-6">
+      <main
+        id="main"
+        tabIndex={-1}
+        className={`mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col p-4 ${p.tab === "sim" && ready ? "overflow-hidden" : "overflow-y-auto"}`}
+      >
         {p.simError && (
-          <p role="alert" className="mb-4 rounded-xl bg-coral-soft px-4 py-3 text-sm text-red-700">
+          <p role="alert" className="mb-3 shrink-0 rounded-xl bg-coral-soft px-4 py-3 text-sm text-red-700">
             {p.simError}
           </p>
         )}
         {!ready ? (
-          <div className="grid grid-cols-12 gap-6" aria-busy="true" aria-label="Loading simulation">
+          <div className="grid min-h-0 flex-1 grid-cols-12 gap-4" aria-busy="true" aria-label="Loading simulation">
             {[3, 6, 3].map((span, i) => (
-              <div key={i} className="h-[640px] animate-pulse rounded-2xl bg-white" style={{ gridColumn: `span ${span} / span ${span}` }} />
+              <div key={i} className="h-full animate-pulse rounded-2xl bg-white" style={{ gridColumn: `span ${span} / span ${span}` }} />
             ))}
           </div>
         ) : p.tab === "sim" ? (
@@ -85,8 +89,8 @@ export function DesktopApp(p: DesktopProps) {
 function TopBar(p: DesktopProps) {
   const q = p.quote;
   return (
-    <header className="on-dark sticky top-0 z-40 bg-midnight text-white">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-4 px-6">
+    <header className="on-dark z-40 shrink-0 bg-midnight text-white">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-4 px-6">
         <div className="flex min-w-0 shrink-0 items-center gap-3">
           <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
             <rect width="32" height="32" rx="8" fill="#0F2342" />
@@ -222,18 +226,18 @@ type GridProps = DesktopProps & { data: SimResult; meta: Meta; quote: Quote; onO
 
 function SimulatorGrid(p: GridProps) {
   return (
-    <div className="grid grid-cols-12 items-start gap-6">
-      <aside className="col-span-3 space-y-4" aria-label="Strategies and watchlist">
+    <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
+      <aside className="col-span-3 flex h-full min-h-0 flex-col gap-3 overflow-y-auto" aria-label="Strategies and watchlist">
         <OutlookRail data={p.data} meta={p.meta} value={p.outlook} onChange={p.onOutlook} />
         <QuickWatchlist meta={p.meta} active={p.quote.ticker} onPick={p.onSearch} />
       </aside>
 
-      <section className="col-span-5 space-y-4 xl:col-span-6" aria-label="Chart and analytics">
+      <section className="col-span-5 flex h-full min-h-0 flex-col gap-3 xl:col-span-6" aria-label="Chart and analytics">
         <ChartCard {...p} />
         <RewardCard data={p.data} wide />
       </section>
 
-      <aside className="sticky top-22 col-span-4 xl:col-span-3" aria-label="What-if controls">
+      <aside className="col-span-4 h-full min-h-0 xl:col-span-3" aria-label="What-if controls">
         <ControlCard
           data={p.data}
           timeframes={p.meta.timeframes}
@@ -250,10 +254,11 @@ function SimulatorGrid(p: GridProps) {
           onPreset={p.onPreset}
           onAllScenarios={p.onOpenScenarios}
           wrapPresets
-          className="p-5"
+          compact
+          className="flex h-full min-h-0 flex-col overflow-y-auto p-4"
           onOpenPro={() => p.goTab("pro")}
         >
-          <div className="mt-3 flex gap-2.5">
+          <div className="mt-auto flex shrink-0 gap-2.5 pt-3">
             <button
               type="button"
               onClick={p.onReset}
@@ -277,7 +282,7 @@ function SimulatorGrid(p: GridProps) {
 
 function OutlookRail({ data, meta, value, onChange }: { data: SimResult; meta: Meta; value: string; onChange: (o: string) => void }) {
   return (
-    <Card className="p-4">
+    <Card className="shrink-0 p-3.5">
       <CardTitle>Market Outlook</CardTitle>
       <div role="radiogroup" aria-label="Your hunch" className="space-y-2">
         {meta.outlooks.map((o) => {
@@ -301,7 +306,7 @@ function OutlookRail({ data, meta, value, onChange }: { data: SimResult; meta: M
                 </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold leading-tight">{SHORT_OUTLOOK[o.name]}</span>
-                  <span className={`block truncate text-xs leading-snug ${on ? "text-slate-300" : "text-slate-600"}`} title={o.tagline}>
+                  <span className={`block text-xs leading-snug xl:truncate ${on ? "text-slate-300" : "text-slate-600"}`} title={o.tagline}>
                     {o.tagline}
                   </span>
                 </span>
@@ -337,7 +342,7 @@ function QuickWatchlist({ meta, active, onPick }: { meta: Meta; active: string; 
   }, [meta]);
 
   return (
-    <Card className="p-4">
+    <Card className="min-h-0 flex-1 p-3.5">
       <CardTitle aside={<span className="hidden text-[11px] text-slate-500 xl:inline">30-day trend</span>}>Quick Watchlist</CardTitle>
       <ul className="-mx-1 space-y-0.5">
         {meta.quick_picks.slice(0, 4).map((pick) => {
@@ -381,6 +386,16 @@ function QuickWatchlist({ meta, active, onPick }: { meta: Meta; active: string; 
 
 function ChartCard(p: GridProps) {
   const [view, setView] = useState<"payoff" | "cone">("payoff");
+  // The canvas fills whatever height the column leaves it; charts redraw at that size.
+  const chartBox = useRef<HTMLDivElement>(null);
+  const [chartH, setChartH] = useState(0);
+  useEffect(() => {
+    const el = chartBox.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setChartH(Math.max(Math.floor(entry.contentRect.height), 140)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const { data, quote } = p;
   const w = data.whatif;
   const up = w.pnl >= 0;
@@ -390,7 +405,7 @@ function ChartCard(p: GridProps) {
   const dayText = whenLabel(w.days_passed, data.inputs.expiry_days, "day");
 
   return (
-    <section className="on-dark rounded-2xl bg-gradient-to-b from-[#070D19] to-[#132E52] p-5 text-white shadow-sm">
+    <section className="on-dark flex min-h-0 flex-1 flex-col rounded-2xl bg-gradient-to-b from-[#070D19] to-[#132E52] p-4 text-white shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
           <p className="text-sm text-slate-400">Simulated return</p>
@@ -451,8 +466,8 @@ function ChartCard(p: GridProps) {
         </div>
       </div>
 
-      <div className="mt-3 h-[275px]">
-        {view === "payoff" ? (
+      <div ref={chartBox} className="mt-2 min-h-[140px] flex-1 overflow-hidden">
+        {chartH === 0 ? null : view === "payoff" ? (
           <PayoffChart
             x={data.payoff.x}
             today={data.payoff.today}
@@ -465,7 +480,7 @@ function ChartCard(p: GridProps) {
             targetMax={data.inputs.target_max}
             dayLabel={w.days_passed === 0 ? "today" : `day ${w.days_passed}`}
             onTarget={p.onTarget}
-            height={275}
+            height={chartH}
             hoverTooltip
           />
         ) : (
@@ -479,11 +494,11 @@ function ChartCard(p: GridProps) {
             expiryDays={data.inputs.expiry_days}
             whatIf={{ day: w.days_passed, price: w.price }}
             theme="dark"
-            height={275}
+            height={chartH}
           />
         )}
       </div>
-      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+      <p className="mt-2 flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
         {view === "payoff" ? (
           <>
             <span className="flex items-center gap-1.5">
@@ -504,7 +519,7 @@ function ChartCard(p: GridProps) {
           <span>Bars: middle 50% of simulations, thin lines: 80%. Green: middle outcome is in your profit zone at expiration.</span>
         )}
       </p>
-      <div className="mt-3 border-t border-white/10 pt-3">
+      <div className="mt-3 shrink-0 border-t border-white/10 pt-3">
         <HeroStats data={data} />
       </div>
     </section>
