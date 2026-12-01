@@ -18,7 +18,7 @@ Both use the same engine (`pricing_engine.py`, `strategies.py`); the web app rea
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cd web && npm install && npm run build && cd ..
 uvicorn api:app --port 8000          # open http://localhost:8000
 ```
@@ -48,7 +48,7 @@ time sits in the trade's profit zone at expiration.
 cd what-if-trade-lab
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 streamlit run app.py
 ```
 
@@ -122,3 +122,12 @@ finite differences, analytical max profit/loss/break-evens for all four strategi
 mean, offline data fallback, and headless app runs (all outlooks × timeframes, sliders, presets, ticker switching).
 
 *Educational tool, not financial advice.*
+
+## Deploy (Vercel)
+
+Live: https://trade-lab-kohl.vercel.app
+
+`vercel.json` uses [Vercel Services](https://vercel.com/docs/services) (beta): the `web` service builds the Vite app,
+the `api` service runs `api:app` (FastAPI) as a Python function, `/api/*` goes to the API and everything else to
+the front end. Vercel installs only `requirements.txt` (runtime); `requirements-dev.txt` adds the local server,
+Streamlit and test tools. Deploy a preview with `vercel deploy`, production with `vercel deploy --prod`.

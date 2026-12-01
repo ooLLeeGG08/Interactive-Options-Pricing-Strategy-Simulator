@@ -7,3 +7,5 @@ web/dist/
 .taste-skill/
 .DS_Store
 *.log
+.vercel
+.env*

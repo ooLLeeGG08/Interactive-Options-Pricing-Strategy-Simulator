@@ -12,12 +12,17 @@ import logging
 import math
 import os
 import re
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
 
 import numpy as np
-import streamlit as st
+
+try:  # Streamlit is only needed by the Streamlit app; the web API runs without it.
+    import streamlit as st
+except ImportError:  # pragma: no cover - exercised on serverless deployments
+    st = None
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +103,28 @@ def fallback_snapshot(ticker: str, reason: str) -> MarketSnapshot:
     )
 
 
+_yf_cache_ready = False
+
+
+def _use_writable_yf_cache(yf) -> None:
+    """Point yfinance's on-disk caches at the temp dir (serverless filesystems are read-only elsewhere)."""
+    global _yf_cache_ready
+    if _yf_cache_ready:
+        return
+    location = os.path.join(tempfile.gettempdir(), "py-yfinance")
+    try:
+        os.makedirs(location, exist_ok=True)
+        yf.set_tz_cache_location(location)
+        yf.cache.set_cache_location(location)
+    except Exception as exc:  # never let cache setup break quotes
+        logger.info("Could not move yfinance cache: %s", exc)
+    _yf_cache_ready = True
+
+
 def _fetch_live(ticker: str) -> MarketSnapshot:
     import yfinance as yf  # imported lazily so offline mode never touches it
+
+    _use_writable_yf_cache(yf)
 
     history = yf.Ticker(ticker).history(period="3mo", interval="1d", auto_adjust=True, timeout=6)
     if history is None or history.empty or "Close" not in history:
@@ -134,10 +159,13 @@ def load_market_snapshot(ticker: str) -> MarketSnapshot:
         return fallback_snapshot(symbol, "live data unavailable")
 
 
-@st.cache_data(ttl=300, show_spinner=False)
 def fetch_market_data(ticker: str) -> MarketSnapshot:
     """Streamlit-cached :func:`load_market_snapshot` (5-minute TTL)."""
     return load_market_snapshot(ticker)
+
+
+if st is not None:
+    fetch_market_data = st.cache_data(ttl=300, show_spinner=False)(fetch_market_data)
 
 
 _CACHE_TTL_SECONDS = 300.0

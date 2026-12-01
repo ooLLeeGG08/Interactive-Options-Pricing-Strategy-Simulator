@@ -1,0 +1,13 @@
+.venv
+**/__pycache__
+.pytest_cache
+.idea
+.taste-skill
+.DS_Store
+web/node_modules
+web/dist
+tests
+app.py
+requirements-dev.txt
+.env*
+.vercel
