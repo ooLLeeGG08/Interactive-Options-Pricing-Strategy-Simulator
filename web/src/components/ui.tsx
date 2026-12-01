@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Check, Info, Pencil } from "lucide-react";
+import { Check, Info, Pencil, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PriceStatus } from "../api";
 import { usd } from "../format";
@@ -234,15 +234,19 @@ export function PriceEdit({ value, onSave, label = "starting stock price" }: { v
   );
 }
 
-/** Accessible modal: bottom sheet on phones, centered card on desktop. */
+/** Accessible modal: a compact white card centred on every screen size. */
 export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // Keep the latest onClose without re-running the focus/scroll-lock effect on every parent render.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     panel.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") closeRef.current();
       if (e.key === "Tab" && panel.current) {
         const f = panel.current.querySelectorAll<HTMLElement>("button, [href], input, [tabindex]:not([tabindex='-1'])");
         if (!f.length) return;
@@ -265,27 +269,34 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
       document.body.style.overflow = overflow;
       prev?.focus();
     };
-  }, [onClose]);
+  }, []);
+
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center lg:items-center lg:p-6">
-      <div className="absolute inset-0 bg-midnight/60 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => closeRef.current()}>
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative flex max-h-[92dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[28px] bg-sheet shadow-2xl outline-none lg:max-w-[560px] lg:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-[360px] space-y-3 overflow-y-auto overscroll-contain rounded-3xl bg-white p-5 shadow-2xl outline-none"
       >
-        <div className="on-dark flex shrink-0 items-center justify-between bg-midnight px-5 py-4 text-white">
-          <h2 id={titleId} className="text-base font-semibold">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id={titleId} className="text-base font-semibold text-ink">
             {title}
           </h2>
+          <button
+            type="button"
+            onClick={() => closeRef.current()}
+            aria-label="Close"
+            className="-mr-2 grid h-10 w-10 place-items-center rounded-full text-slate-400 transition-[color,background-color,border-color] duration-200 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
-        <div className="flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
-        <div className="flex shrink-0 gap-3 border-t border-slate-200 bg-white px-5 py-4" style={{ paddingBottom: "max(16px, env(safe-area-inset-bottom))" }}>
-          {footer}
-        </div>
+        {children}
+        <div className="flex gap-2.5 pt-1">{footer}</div>
       </div>
     </div>
   );

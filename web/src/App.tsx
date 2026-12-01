@@ -477,7 +477,7 @@ export default function App() {
 
       {tab === "sim" && ready && (
         <div
-          className="fixed left-1/2 z-30 w-full max-w-[440px] -translate-x-1/2 bg-gradient-to-t from-sheet via-sheet/95 to-sheet/0 px-5 pb-3 pt-6"
+          className="fixed left-1/2 z-30 w-full max-w-[440px] -translate-x-1/2 border-t border-slate-100 bg-white px-5 py-3"
           style={{ bottom: "calc(4rem + env(safe-area-inset-bottom))" }}
         >
           <div className="flex gap-3">
