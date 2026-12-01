@@ -1,0 +1,113 @@
+"""Tests for the scenario layer and the FastAPI endpoints (offline data)."""
+
+from __future__ import annotations
+
+import json
+import math
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from api import app
+from data_loader import clear_snapshot_cache
+from scenario import PRESETS, TIMEFRAMES, ScenarioInputs, run_scenario
+from strategies import OUTLOOKS, build_strategy, expiration_pnl
+from pricing_engine import price_strategy
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv("TRADE_LAB_OFFLINE", "1")
+    clear_snapshot_cache()
+    return TestClient(app)
+
+
+def body(**kw):
+    return {"spot": 185, "vol_pct": 28, "rate_pct": 4.5, "outlook": "Steady Rise", "timeframe": "1M",
+            "target": 185, "days_passed": 0, "iv_shift": 0, "seed": 42} | kw
+
+
+def all_finite(obj) -> bool:
+    if isinstance(obj, float):
+        return math.isfinite(obj)
+    if isinstance(obj, dict):
+        return all(all_finite(v) for v in obj.values())
+    if isinstance(obj, list):
+        return all(all_finite(v) for v in obj)
+    return True
+
+
+def test_meta_and_quote(client):
+    meta = client.get("/api/meta").json()
+    assert [o["name"] for o in meta["outlooks"]] == list(OUTLOOKS)
+    assert meta["timeframes"] == TIMEFRAMES
+    assert len(meta["presets"]) == len(PRESETS) == 6
+    q = client.get("/api/quote/nvda").json()
+    assert q == q | {"ticker": "NVDA", "exchange": "NASDAQ", "price": 135.0, "vol_pct": 50.0, "is_live": False}
+    assert client.get("/api/quote/%3F%3F!").status_code == 422
+
+
+@pytest.mark.parametrize("timeframe", list(TIMEFRAMES))
+@pytest.mark.parametrize("outlook", list(OUTLOOKS))
+def test_simulate_every_strategy_is_finite(client, outlook, timeframe):
+    r = client.post("/api/simulate", json=body(outlook=outlook, timeframe=timeframe, target=199, days_passed=5, iv_shift=30))
+    assert r.status_code == 200
+    d = r.json()
+    assert all_finite(d)
+    assert "NaN" not in r.text and "Infinity" not in r.text
+    assert len(d["payoff"]["x"]) == len(d["payoff"]["today"]) == len(d["payoff"]["expiry"])
+    assert len(d["comparison"]) == 4 and len(d["presets"]) == 6
+    assert 0 < d["analysis"]["win_rate"] < 100
+
+
+def test_whatif_matches_engine(client):
+    d = client.post("/api/simulate", json=body(outlook="Stay in a Calm Range", target=176.5, days_passed=10, iv_shift=-5)).json()
+    T = 30 / 365
+    legs = build_strategy("Stay in a Calm Range", 185, T, 0.045, 0.28)
+    expected = price_strategy(legs, np.array([176.5]), T - 10 / 365, 0.045, 0.23).pnl[0]
+    assert d["whatif"]["pnl"] == pytest.approx(expected, abs=1e-3)
+    assert d["whatif"]["pnl_pct"] == pytest.approx(expected / d["analysis"]["capital_at_risk"] * 100, abs=1e-3)
+    row = next(c for c in d["comparison"] if c["outlook"] == "Stay in a Calm Range")
+    assert row["whatif_pnl"] == pytest.approx(expected, abs=1e-3)
+    assert [(l["action"], l["type"], l["strike"]) for l in row["legs"]] == [
+        ("Buy" if leg.position > 0 else "Sell", leg.option_type, leg.strike) for leg in legs
+    ]
+
+
+def test_today_at_spot_is_breakeven_and_presets_match(client):
+    d = client.post("/api/simulate", json=body(outlook="Crash Protection")).json()
+    assert abs(d["whatif"]["pnl"]) <= 0.5 * len(d["strategy"]["legs"])  # cent-rounded premiums
+    preset = next(p for p in d["presets"] if p["id"] == "nothing_happens")
+    legs = build_strategy("Crash Protection", 185, 30 / 365, 0.045, 0.28)
+    assert preset["days_passed"] == 30
+    assert preset["pnl"] == pytest.approx(expiration_pnl(legs, [185.0])[0], abs=1e-3)
+
+
+def test_inputs_are_clamped_and_validated(client):
+    d = client.post("/api/simulate", json=body(target=10_000, days_passed=200, timeframe="2W")).json()
+    assert d["inputs"]["target"] == pytest.approx(185 * 1.25)
+    assert d["inputs"]["days_passed"] == 14
+    for bad in (body(outlook="Moon"), body(timeframe="1Y"), body(vol_pct=0), body(spot=-5), body(iv_shift=99)):
+        assert client.post("/api/simulate", json=bad).status_code == 422
+
+
+def test_seed_controls_monte_carlo(client):
+    a = client.post("/api/simulate", json=body(seed=1)).json()
+    b = client.post("/api/simulate", json=body(seed=1)).json()
+    c = client.post("/api/simulate", json=body(seed=2)).json()
+    assert a["analysis"]["win_rate"] == b["analysis"]["win_rate"]
+    assert a["forecast"]["bands"] == b["forecast"]["bands"]
+    assert a["forecast"]["bands"] != c["forecast"]["bands"]
+
+
+def test_forecast_bars_and_reward_risk():
+    d = run_scenario(ScenarioInputs.create(185, 28, 4.5, "Big Move Either Way", "3M"))
+    bars = d["forecast"]["bars"]
+    assert len(bars) == 20
+    assert all(b["low"] <= b["q1"] <= b["median"] <= b["q3"] <= b["high"] for b in bars)
+    rr = d["analysis"]["reward_risk"]
+    assert rr["basis"] == "p90" and rr["ratio"] > 0  # straddle upside is uncapped
+    bull = run_scenario(ScenarioInputs.create(185, 28, 4.5, "Steady Rise", "1M"))["analysis"]
+    assert bull["reward_risk"]["ratio"] == pytest.approx(bull["max_profit"] / bull["max_loss"], rel=1e-3)
+    json.dumps(d)  # fully serialisable

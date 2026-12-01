@@ -1,0 +1,556 @@
+import type { LucideIcon } from "lucide-react";
+import { ChartArea, ChartCandlestick, Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { fetchQuote, type Meta, type PresetResult, type PriceStatus, type Quote, type SimResult } from "../api";
+import { pct, SHORT_OUTLOOK, splitUsd, strikeLabel, usd, whenLabel } from "../format";
+import { ForecastChart, PayoffChart, Sparkline } from "./charts";
+import { HeroStats } from "./Hero";
+import { ControlCard, RewardCard } from "./Simulator";
+import { OUTLOOK_ICON } from "./Tabs";
+import { Card, CardTitle, PriceEdit, StatusPill } from "./ui";
+
+export type Tab = "sim" | "watch" | "scen" | "pro";
+
+export interface DesktopNavItem {
+  id: Tab;
+  label: string;
+  icon: LucideIcon;
+}
+
+export interface DesktopProps {
+  meta: Meta | null;
+  quote: Quote | null;
+  data: SimResult | null;
+  tab: Tab;
+  nav: DesktopNavItem[];
+  outlook: string;
+  timeframe: string;
+  target: number;
+  days: number;
+  iv: number;
+  chartMode: "area" | "bars";
+  simError: string;
+  /** Content for the Watchlist / Scenarios / Pro tabs (shared with mobile). */
+  tabContent: React.ReactNode;
+  hrefFor: (t: Tab) => string;
+  goTab: (t: Tab) => void;
+  onSearch: (ticker: string) => Promise<void>;
+  onOutlook: (o: string) => void;
+  onTimeframe: (t: string) => void;
+  onTarget: (v: number) => void;
+  onDays: (v: number) => void;
+  onIv: (v: number) => void;
+  onPreset: (p: PresetResult) => void;
+  onReset: () => void;
+  onSimulate: () => void;
+  onChartMode: () => void;
+  status: PriceStatus | null;
+  onPrice: (spot: number) => void;
+  /** Scenarios list for the drawer; `close` dismisses the drawer. */
+  scenariosPanel: (close: () => void) => React.ReactNode;
+}
+
+export function DesktopApp(p: DesktopProps) {
+  const [drawer, setDrawer] = useState(false);
+  const ready = p.data && p.meta && p.quote;
+
+  return (
+    <div className="min-h-screen bg-sheet font-sans text-ink">
+      <TopBar {...p} />
+      <main id="main" tabIndex={-1} className="mx-auto max-w-[1440px] p-6">
+        {p.simError && (
+          <p role="alert" className="mb-4 rounded-xl bg-coral-soft px-4 py-3 text-sm text-red-700">
+            {p.simError}
+          </p>
+        )}
+        {!ready ? (
+          <div className="grid grid-cols-12 gap-6" aria-busy="true" aria-label="Loading simulation">
+            {[3, 6, 3].map((span, i) => (
+              <div key={i} className="h-[640px] animate-pulse rounded-2xl bg-white" style={{ gridColumn: `span ${span} / span ${span}` }} />
+            ))}
+          </div>
+        ) : p.tab === "sim" ? (
+          <SimulatorGrid {...p} data={p.data!} meta={p.meta!} quote={p.quote!} onOpenScenarios={() => setDrawer(true)} />
+        ) : (
+          <div className="mx-auto max-w-3xl">{p.tabContent}</div>
+        )}
+      </main>
+      {drawer && p.data && <ScenarioDrawer onClose={() => setDrawer(false)}>{p.scenariosPanel(() => setDrawer(false))}</ScenarioDrawer>}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------- top bar */
+
+function TopBar(p: DesktopProps) {
+  const q = p.quote;
+  return (
+    <header className="on-dark sticky top-0 z-40 bg-midnight text-white">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-4 px-6">
+        <div className="flex min-w-0 shrink-0 items-center gap-3">
+          <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#0F2342" />
+            <path d="M6 21c4 0 5-9 10-9s6 6 10 6" fill="none" stroke="#38BDF8" strokeWidth="2.5" strokeLinecap="round" />
+            <circle cx="26" cy="18" r="2.5" fill="#2DD4BF" />
+          </svg>
+          <h1 className="whitespace-nowrap text-[15px] font-bold tracking-tight">Trade Lab</h1>
+        </div>
+        {q && (
+          <span className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold min-[1200px]:inline-flex" translate="no">
+            <span>
+              {q.ticker}
+              {q.exchange && ` • ${q.exchange}`} •{" "}
+            </span>
+            {p.status && <StatusPill bare status={p.status} title={p.status === "custom" ? "You set this stock price yourself." : q.note} />}
+          </span>
+        )}
+
+        <DesktopSearch quickPicks={p.meta?.quick_picks ?? []} active={q?.ticker ?? ""} onSearch={p.onSearch} />
+
+        <nav aria-label="Main" className="ml-auto flex shrink-0 items-center gap-1">
+          {p.nav.map(({ id, label, icon: Icon }) => {
+            const on = id === p.tab;
+            return (
+              <a
+                key={id}
+                href={p.hrefFor(id)}
+                aria-current={on ? "page" : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  p.goTab(id);
+                }}
+                className={`flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-3 text-[13px] font-medium transition-[color,background-color,border-color] duration-200 ${
+                  on ? "bg-white/12 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <Icon size={16} aria-hidden="true" className="hidden 2xl:block" />
+                {label}
+              </a>
+            );
+          })}
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+function DesktopSearch({ quickPicks, active, onSearch }: { quickPicks: Meta["quick_picks"]; active: string; onSearch: (t: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(t: string) {
+    const ticker = t.trim().toUpperCase();
+    if (!ticker) {
+      setError("Type a ticker symbol first, for example NVDA.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onSearch(ticker);
+      setText("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn’t load that ticker. Check the symbol and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="relative flex min-w-0 items-center gap-2">
+      <form
+        role="search"
+        className="relative"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit(text);
+        }}
+      >
+        <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-slate-400" />
+        <label htmlFor="desk-search" className="sr-only">
+          Ticker symbol
+        </label>
+        <input
+          id="desk-search"
+          name="ticker"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={busy ? "Loading…" : "Search ticker…"}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          enterKeyHint="search"
+          maxLength={12}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "desk-search-error" : undefined}
+          className="h-10 w-52 rounded-full bg-white/10 pl-10 pr-4 text-sm text-white placeholder-slate-400 transition-[color,background-color,border-color] duration-200 focus:bg-white/15 2xl:w-80"
+        />
+        <span role="status" className="sr-only">
+          {busy ? "Loading ticker…" : ""}
+        </span>
+      </form>
+      <div className="hidden items-center gap-1.5 min-[1400px]:flex" aria-label="Popular tickers">
+        {quickPicks.slice(0, 4).map((q) => (
+          <button
+            key={q.ticker}
+            type="button"
+            translate="no"
+            aria-pressed={q.ticker === active}
+            onClick={() => void submit(q.ticker)}
+            className={`h-8 rounded-full px-3 text-xs font-semibold transition-[color,background-color,border-color] duration-200 ${
+              q.ticker === active ? "bg-white text-ink" : "border border-white/15 text-slate-300 hover:bg-white/10"
+            }`}
+          >
+            {q.ticker}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p id="desk-search-error" role="alert" className="absolute left-0 top-12 z-50 w-72 rounded-xl bg-ink px-3 py-2 text-xs text-red-200 shadow-lg">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------- simulator grid */
+
+type GridProps = DesktopProps & { data: SimResult; meta: Meta; quote: Quote; onOpenScenarios: () => void };
+
+function SimulatorGrid(p: GridProps) {
+  return (
+    <div className="grid grid-cols-12 items-start gap-6">
+      <aside className="col-span-3 space-y-4" aria-label="Strategies and watchlist">
+        <OutlookRail data={p.data} meta={p.meta} value={p.outlook} onChange={p.onOutlook} />
+        <QuickWatchlist meta={p.meta} active={p.quote.ticker} onPick={p.onSearch} />
+      </aside>
+
+      <section className="col-span-5 space-y-4 xl:col-span-6" aria-label="Chart and analytics">
+        <ChartCard {...p} />
+        <RewardCard data={p.data} wide />
+      </section>
+
+      <aside className="sticky top-22 col-span-4 xl:col-span-3" aria-label="What-if controls">
+        <ControlCard
+          data={p.data}
+          timeframes={p.meta.timeframes}
+          timeframe={p.timeframe}
+          target={p.target}
+          days={p.days}
+          ivShift={p.iv}
+          ivRange={p.meta.iv_shift_range}
+          presets={p.data.presets}
+          onTimeframe={p.onTimeframe}
+          onTarget={p.onTarget}
+          onDays={p.onDays}
+          onIv={p.onIv}
+          onPreset={p.onPreset}
+          onAllScenarios={p.onOpenScenarios}
+          wrapPresets
+          className="p-5"
+          onOpenPro={() => p.goTab("pro")}
+        >
+          <div className="mt-3 flex gap-2.5">
+            <button
+              type="button"
+              onClick={p.onReset}
+              className="h-11 flex-1 rounded-full border border-slate-200 bg-white text-sm font-semibold text-slate-800 transition-[background-color,transform] duration-200 hover:bg-slate-50 active:scale-[0.98]"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={p.onSimulate}
+              className="h-11 flex-[1.6] rounded-full bg-royal text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-[background-color,transform] duration-200 hover:bg-royal-dark active:scale-[0.98]"
+            >
+              Simulate Trade
+            </button>
+          </div>
+        </ControlCard>
+      </aside>
+    </div>
+  );
+}
+
+function OutlookRail({ data, meta, value, onChange }: { data: SimResult; meta: Meta; value: string; onChange: (o: string) => void }) {
+  return (
+    <Card className="p-4">
+      <CardTitle>Market Outlook</CardTitle>
+      <div role="radiogroup" aria-label="Your hunch" className="space-y-2">
+        {meta.outlooks.map((o) => {
+          const on = o.name === value;
+          const row = data.comparison.find((c) => c.outlook === o.name);
+          const { icon: Icon, tint } = OUTLOOK_ICON[o.name];
+          return (
+            <button
+              key={o.name}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => onChange(o.name)}
+              className={`w-full rounded-xl border px-3 py-2.5 text-left transition-[color,background-color,border-color] duration-200 ${
+                on ? "border-ink bg-ink text-white" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${on ? "bg-white/15 text-white" : tint}`}>
+                  <Icon size={16} aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold leading-tight">{SHORT_OUTLOOK[o.name]}</span>
+                  <span className={`block truncate text-xs leading-snug ${on ? "text-slate-300" : "text-slate-600"}`} title={o.tagline}>
+                    {o.tagline}
+                  </span>
+                </span>
+              </span>
+              {row && on && (
+                <span
+                  className={`mt-1.5 inline-block rounded-md px-2 py-0.5 font-mono text-[11px] font-medium tracking-tight ${on ? "bg-white/10 text-white" : "bg-slate-100 text-slate-700"}`}
+                  translate="no"
+                >
+                  {strikeLabel(row.legs)}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+function QuickWatchlist({ meta, active, onPick }: { meta: Meta; active: string; onPick: (t: string) => Promise<void> }) {
+  const [quotes, setQuotes] = useState<Record<string, Quote>>({});
+  useEffect(() => {
+    let alive = true;
+    for (const q of meta.quick_picks.slice(0, 4)) {
+      fetchQuote(q.ticker)
+        .then((res) => alive && setQuotes((prev) => ({ ...prev, [q.ticker]: res })))
+        .catch(() => undefined);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [meta]);
+
+  return (
+    <Card className="p-4">
+      <CardTitle aside={<span className="hidden text-[11px] text-slate-500 xl:inline">30-day trend</span>}>Quick Watchlist</CardTitle>
+      <ul className="-mx-1 space-y-0.5">
+        {meta.quick_picks.slice(0, 4).map((pick) => {
+          const q = quotes[pick.ticker];
+          const hist = q?.history ?? [];
+          const change = hist.length > 1 ? (hist[hist.length - 1] / hist[0] - 1) * 100 : null;
+          const on = pick.ticker === active;
+          return (
+            <li key={pick.ticker}>
+              <button
+                type="button"
+                onClick={() => void onPick(pick.ticker)}
+                aria-current={on ? "true" : undefined}
+                className={`flex h-11 w-full items-center gap-2 rounded-xl px-2 text-left transition-[color,background-color,border-color] duration-200 hover:bg-slate-50 ${on ? "bg-slate-100 ring-1 ring-slate-300" : ""}`}
+              >
+                <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                  <span className="text-sm font-semibold text-ink" translate="no">
+                    {pick.ticker}
+                  </span>
+                  <span className="hidden truncate text-[11px] text-slate-600 xl:inline">{pick.name}</span>
+                </span>
+                {hist.length > 1 ? (
+                  <Sparkline values={hist} positive={(change ?? 0) >= 0} />
+                ) : (
+                  <span className="w-16 text-center text-[10px] text-slate-500">{q ? "Offline" : "…"}</span>
+                )}
+                <span className="w-[72px] shrink-0 text-right leading-tight">
+                  <span className="num block text-[13px] font-semibold text-ink">{q ? usd(q.price) : "—"}</span>
+                  {change !== null && (
+                    <span className={`num block text-[11px] font-medium ${change >= 0 ? "text-emerald-700" : "text-red-600"}`}>{pct(change)}</span>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+function ChartCard(p: GridProps) {
+  const [view, setView] = useState<"payoff" | "cone">("payoff");
+  const { data, quote } = p;
+  const w = data.whatif;
+  const up = w.pnl >= 0;
+  const flat = Math.abs(w.pnl) < 0.005;
+  const [whole, cents] = splitUsd(Math.abs(w.pnl));
+  const sign = flat ? "" : up ? "+" : "−";
+  const dayText = whenLabel(w.days_passed, data.inputs.expiry_days, "day");
+
+  return (
+    <section className="on-dark rounded-2xl bg-gradient-to-b from-[#070D19] to-[#132E52] p-5 text-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0">
+          <p className="text-sm text-slate-400">Simulated return</p>
+          <p className="num mt-1 flex items-baseline gap-3">
+            <span className="whitespace-nowrap text-4xl font-bold tracking-tight">
+              {sign}
+              {whole}
+              <span className="text-[26px] text-slate-500">{cents}</span>
+            </span>
+            <span className={`whitespace-nowrap text-sm font-semibold ${flat ? "text-slate-300" : up ? "text-emerald-300" : "text-red-300"}`}>
+              <span aria-hidden="true">{flat ? "•" : up ? "▲" : "▼"}</span> {w.pnl_pct !== null ? pct(w.pnl_pct) : ""}
+            </span>
+          </p>
+          <p className="num mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-400">
+            <span>
+              <span translate="no">{quote.ticker}</span> start
+            </span>
+            <PriceEdit value={data.inputs.spot} onSave={p.onPrice} />
+            <span>
+              → what-if {usd(w.price)} ({pct(w.move_pct)}) · {dayText}
+            </span>
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {view === "cone" && (
+            <button
+              type="button"
+              onClick={p.onChartMode}
+              aria-pressed={p.chartMode === "bars"}
+              aria-label={p.chartMode === "area" ? "Show range bars" : "Show smooth bands"}
+              title={p.chartMode === "area" ? "Range bars" : "Smooth bands"}
+              className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-slate-200 transition-[color,background-color,border-color] duration-200 hover:bg-white/20"
+            >
+              {p.chartMode === "area" ? <ChartCandlestick size={17} aria-hidden="true" /> : <ChartArea size={17} aria-hidden="true" />}
+            </button>
+          )}
+          <div role="radiogroup" aria-label="Chart" className="flex rounded-full bg-white/10 p-1">
+            {(
+              [
+                ["payoff", "Payoff Curve"],
+                ["cone", "Monte Carlo Cone"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={view === id}
+                onClick={() => setView(id)}
+                className={`h-9 rounded-full px-3.5 text-xs font-semibold transition-[color,background-color,border-color] duration-200 ${
+                  view === id ? "bg-white text-ink" : "text-slate-300 hover:text-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 h-[275px]">
+        {view === "payoff" ? (
+          <PayoffChart
+            x={data.payoff.x}
+            today={data.payoff.today}
+            expiry={data.payoff.expiry}
+            spot={data.inputs.spot}
+            target={w.price}
+            pnl={w.pnl}
+            breakevens={data.analysis.breakevens}
+            targetMin={data.inputs.target_min}
+            targetMax={data.inputs.target_max}
+            dayLabel={w.days_passed === 0 ? "today" : `day ${w.days_passed}`}
+            onTarget={p.onTarget}
+            height={275}
+            hoverTooltip
+          />
+        ) : (
+          <ForecastChart
+            days={data.forecast.days}
+            bands={data.forecast.bands}
+            bars={data.forecast.bars}
+            mode={p.chartMode}
+            breakevens={data.analysis.breakevens}
+            spot={data.inputs.spot}
+            expiryDays={data.inputs.expiry_days}
+            whatIf={{ day: w.days_passed, price: w.price }}
+            theme="dark"
+            height={275}
+          />
+        )}
+      </div>
+      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+        {view === "payoff" ? (
+          <>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-cyan shadow-[0_0_6px_#38BDF8]" />
+              Value {w.days_passed === 0 ? "today" : `on day ${w.days_passed}`}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="w-4 border-t border-dotted border-slate-400" />
+              At expiration
+            </span>
+            <span className="ml-auto">Drag or click the chart to set the what-if price</span>
+          </>
+        ) : p.chartMode === "area" ? (
+          <span>
+            {data.forecast.n_paths.toLocaleString("en-US")} simulated paths. Line: middle outcome; darker band: middle 50%; lighter band: 80%. White dot: your what-if.
+          </span>
+        ) : (
+          <span>Bars: middle 50% of simulations, thin lines: 80%. Green: middle outcome is in your profit zone at expiration.</span>
+        )}
+      </p>
+      <div className="mt-3 border-t border-white/10 pt-3">
+        <HeroStats data={data} />
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- drawer */
+
+function ScenarioDrawer({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      prev?.focus();
+    };
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50">
+      <div className="absolute inset-0 bg-midnight/50 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drawer-title"
+        tabIndex={-1}
+        className="absolute inset-y-0 right-0 flex w-[440px] max-w-full flex-col bg-sheet shadow-2xl outline-none"
+      >
+        <div className="flex h-16 shrink-0 items-center justify-between bg-midnight px-5 text-white">
+          <h2 id="drawer-title" className="text-base font-semibold">
+            Stress-Test Scenarios
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close scenarios"
+            className="on-dark grid h-10 w-10 place-items-center rounded-full bg-white/10 transition-[color,background-color,border-color] duration-200 hover:bg-white/20"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
+      </div>
+    </div>
+  );
+}

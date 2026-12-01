@@ -1,0 +1,260 @@
+import { ChartArea, ChartCandlestick, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import type { Meta, PresetResult, SimResult } from "../api";
+import { moodLabel, money, pct, SHORT_OUTLOOK, strikeLabel, usd } from "../format";
+import { ForecastChart, WinGauge } from "./charts";
+import { Card, CardTitle, InfoTip, Slider, UnderlineTabs } from "./ui";
+
+export function OutlookPills({ outlooks, value, onChange }: { outlooks: Meta["outlooks"]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Your hunch" className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 py-1">
+      {outlooks.map((o) => {
+        const on = o.name === value;
+        return (
+          <button
+            key={o.name}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(o.name)}
+            className={`h-11 shrink-0 rounded-full px-4 text-sm font-medium transition-[color,background-color,border-color] duration-200 ${
+              on ? "bg-ink text-white shadow-sm" : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-ink"
+            }`}
+          >
+            {SHORT_OUTLOOK[o.name] ?? o.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Calm summary: strategy title with an info tip, three plain numbers and the win-rate gauge. */
+export function RewardCard({ data, wide = false }: { data: SimResult; wide?: boolean }) {
+  const a = data.analysis;
+  const debit = a.entry_cost >= 0;
+  const legs = data.comparison.find((c) => c.outlook === data.strategy.outlook)?.legs ?? [];
+  const stats = [
+    { label: "Max Profit", value: money(a.max_profit), tone: "text-ink" },
+    { label: "Max Loss", value: money(a.max_loss), tone: "text-red-600" },
+    { label: debit ? "Cost to Enter" : "Cash Received", value: usd(Math.abs(a.entry_cost)), tone: "text-ink" },
+  ];
+  return (
+    <Card className={wide ? "px-6 py-5" : ""}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <h2 className="text-[15px] font-semibold text-ink">{data.strategy.name}</h2>
+        <InfoTip label={`What is a ${data.strategy.name}?`}>
+          {data.strategy.explanation} Win rate is the share of {data.forecast.n_paths.toLocaleString("en-US")} simulated futures that end in profit at expiration.
+        </InfoTip>
+        {legs.length > 0 && (
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-medium tracking-tight text-slate-700" translate="no">
+            {strikeLabel(legs)}
+          </span>
+        )}
+      </div>
+      <div className={`mt-4 flex items-center justify-between ${wide ? "gap-8" : "gap-4"}`}>
+        <dl className={`num grid flex-1 ${wide ? "grid-cols-3 gap-6" : "grid-cols-1 gap-3"}`}>
+          {stats.map((st) => (
+            <div key={st.label} className={wide ? "" : "flex items-baseline justify-between gap-3"}>
+              <dt className="text-sm text-slate-600">{st.label}</dt>
+              <dd className={`font-semibold ${st.tone} ${wide ? "mt-1 text-xl" : "text-[15px]"}`}>{st.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <WinGauge value={a.win_rate} />
+      </div>
+    </Card>
+  );
+}
+
+function ProGreeksToggle({ data, onOpenPro }: { data: SimResult; onOpenPro?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const g = data.greeks;
+  const items = [
+    { label: "Net Delta", value: g.delta.toFixed(1), hint: `acts like ${Math.abs(g.delta) < 10 ? g.delta.toFixed(1) : Math.round(g.delta)} shares` },
+    { label: "Daily Theta", value: usd(g.theta, { signed: true }), hint: "per day that passes" },
+    { label: "1% Vega", value: usd(g.vega, { signed: true }), hint: "per point of IV" },
+  ];
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="pro-greeks"
+        onClick={() => setOpen((o) => !o)}
+        className="flex h-11 items-center gap-1.5 text-sm font-medium text-slate-600 transition-[color,background-color,border-color] duration-200 hover:text-ink"
+      >
+        <ChevronRight size={16} aria-hidden="true" className={`transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
+        {open ? "Hide Pro Greeks" : "Show Pro Greeks"}
+      </button>
+      {open && (
+        <div id="pro-greeks" className="pb-1">
+          <dl className="grid grid-cols-3 gap-2">
+            {items.map((i) => (
+              <div key={i.label} className="min-w-0 rounded-xl bg-slate-50 px-2.5 py-2">
+                <dt className="truncate text-[11px] text-slate-600">{i.label}</dt>
+                <dd className="num truncate text-sm font-bold text-ink">{i.value}</dd>
+                <dd className="truncate text-[10px] text-slate-500">{i.hint}</dd>
+              </div>
+            ))}
+          </dl>
+          {onOpenPro && (
+            <button type="button" onClick={onOpenPro} className="mt-2 flex h-10 items-center gap-1 text-xs font-semibold text-royal hover:underline">
+              Contracts, inputs and formulas <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ControlsProps {
+  data: SimResult;
+  timeframes: Record<string, number>;
+  timeframe: string;
+  target: number;
+  days: number;
+  ivShift: number;
+  ivRange: [number, number];
+  presets: PresetResult[];
+  onTimeframe: (t: string) => void;
+  onTarget: (v: number) => void;
+  onDays: (v: number) => void;
+  onIv: (v: number) => void;
+  onPreset: (p: PresetResult) => void;
+  onAllScenarios: () => void;
+  /** Desktop panel: wrap preset chips instead of scrolling, extra content at the bottom. */
+  wrapPresets?: boolean;
+  className?: string;
+  children?: React.ReactNode;
+  /** Opens the full Pro view (contracts, inputs, formulas). */
+  onOpenPro?: () => void;
+}
+
+export function ControlCard(p: ControlsProps) {
+  const { inputs } = p.data;
+  const move = (p.target / inputs.spot - 1) * 100;
+  const vol = Math.max(inputs.vol_pct + p.ivShift, 1);
+  const expiry = p.timeframes[p.timeframe];
+  return (
+    <Card className={p.className}>
+      <CardTitle>What-If Controls</CardTitle>
+      <UnderlineTabs
+        label="Time until the options expire"
+        value={p.timeframe}
+        onChange={p.onTimeframe}
+        options={Object.keys(p.timeframes).map((k) => ({ value: k, label: k }))}
+      />
+      <div className="mt-4 space-y-2">
+        <Slider
+          label="Target Price ($)"
+          value={p.target}
+          min={inputs.target_min}
+          max={inputs.target_max}
+          step="any"
+          display={`${usd(p.target)} · ${pct(move)}`}
+          valueText={`${usd(p.target)}, ${pct(move)} versus today`}
+          onChange={(v) => p.onTarget(Math.round(v * 100) / 100)}
+        />
+        <Slider
+          label="Fast-Forward Time (Days)"
+          value={p.days}
+          min={0}
+          max={expiry}
+          step={1}
+          display={`${p.days} / ${expiry} d`}
+          valueText={`${p.days} of ${expiry} days passed`}
+          onChange={p.onDays}
+        />
+        <Slider
+          label="Market Hype / Volatility (%)"
+          value={p.ivShift}
+          min={p.ivRange[0]}
+          max={p.ivRange[1]}
+          step={1}
+          display={`${p.ivShift > 0 ? "+" : ""}${p.ivShift} pts · ${vol.toFixed(0)}%`}
+          valueText={`${moodLabel(p.ivShift)}: volatility ${vol.toFixed(0)} percent`}
+          hint="Left: calm, after earnings. Right: panic or big hype."
+          onChange={p.onIv}
+        />
+      </div>
+      <div className={p.wrapPresets ? "mt-3 flex flex-wrap gap-2 py-1" : "no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 py-1"} aria-label="Quick scenarios">
+        {p.presets.slice(0, 3).map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => p.onPreset(s)}
+            className="h-11 shrink-0 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-[color,background-color,border-color] duration-200 hover:border-slate-300 hover:bg-slate-50"
+          >
+            {s.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={p.onAllScenarios}
+          className="flex h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold text-royal transition-[color,background-color,border-color] duration-200 hover:bg-blue-50"
+        >
+          All <span className="num">{p.presets.length}</span> <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <ProGreeksToggle data={p.data} onOpenPro={p.onOpenPro} />
+      {p.children}
+    </Card>
+  );
+}
+
+export function ForecastCard({ data, ticker, mode, onMode }: { data: SimResult; ticker: string; mode: "area" | "bars"; onMode: () => void }) {
+  const f = data.forecast;
+  const last = (k: "10" | "50" | "90") => f.bands[k][f.bands[k].length - 1];
+  const stats = [
+    { label: "Today", value: usd(data.inputs.spot) },
+    { label: "Middle", value: usd(last("50")) },
+    { label: "Low 1-in-10", value: usd(last("10")) },
+    { label: "High 1-in-10", value: usd(last("90")) },
+  ];
+  return (
+    <Card>
+      <CardTitle
+        aside={
+          <button
+            type="button"
+            onClick={onMode}
+            aria-pressed={mode === "bars"}
+            aria-label={mode === "area" ? "Show range bars" : "Show smooth area chart"}
+            title={mode === "area" ? "Range bars" : "Smooth area"}
+            className="grid h-11 w-11 place-items-center rounded-xl border border-slate-200 text-slate-600 transition-[color,background-color,border-color] duration-200 hover:bg-slate-50 hover:text-ink"
+          >
+            {mode === "area" ? <ChartCandlestick size={18} aria-hidden="true" /> : <ChartArea size={18} aria-hidden="true" />}
+          </button>
+        }
+      >
+        Where <span translate="no">{ticker}</span> Could Be by Day <span className="num">{data.inputs.expiry_days}</span>
+      </CardTitle>
+      <ForecastChart
+        days={f.days}
+        bands={f.bands}
+        bars={f.bars}
+        mode={mode}
+        breakevens={data.analysis.breakevens}
+        spot={data.inputs.spot}
+        expiryDays={data.inputs.expiry_days}
+        whatIf={{ day: data.whatif.days_passed, price: data.whatif.price }}
+      />
+      <p className="mt-1 text-[11px] text-slate-600">
+        {mode === "area"
+          ? "Line: middle outcome. Darker band: middle 50% of simulations, lighter band: 80%."
+          : "Bars: middle 50% of simulations, thin lines: 80%. Green: middle outcome is in your profit zone at expiration."}{" "}
+        Blue dot: your what-if.
+      </p>
+      <dl className="mt-3 grid grid-cols-4 gap-2 border-t border-slate-100 pt-3">
+        {stats.map((s) => (
+          <div key={s.label} className="min-w-0">
+            <dt className="truncate text-[11px] text-slate-600">{s.label}</dt>
+            <dd className="num truncate text-[13px] font-semibold text-ink">{s.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
