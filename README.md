@@ -1,4 +1,4 @@
-# 🧪 Trade Lab
+Trade Lab
 
 An interactive options strategy and scenario simulator for everyday traders. Pick a stock, pick a hunch
 ("Steady Rise", "Big Move Either Way", …), then drag sliders to see what the trade would be worth if the price
