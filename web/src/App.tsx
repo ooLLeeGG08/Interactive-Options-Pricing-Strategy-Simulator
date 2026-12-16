@@ -8,6 +8,7 @@ import { ProTab, ScenariosTab, WatchlistTab } from "./components/Tabs";
 import { BottomNav, type NavItem } from "./components/ui";
 import { DesktopApp } from "./components/Desktop";
 import { useMediaQuery } from "./useMediaQuery";
+import { isLegs, templateLegs, type LegSpec } from "./strategy";
 
 type Tab = "sim" | "watch" | "scen" | "pro";
 
@@ -85,6 +86,8 @@ export default function App() {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [market, setMarket] = useState<{ spot: number; vol: number; rate: number } | null>(null);
   const [outlook, setOutlook] = useState("Steady Rise");
+  /** The strategy itself. Tiles load a template; the chip, chart, metrics and modal all follow these legs. */
+  const [legs, setLegs] = useState<LegSpec[]>([]);
   const [timeframe, setTimeframe] = useState("1M");
   const [target, setTarget] = useState(0);
   const [days, setDays] = useState(0);
@@ -104,9 +107,10 @@ export default function App() {
   const [added, setAdded] = useState<string[]>(loadWatch);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
 
-  const applyQuote = useCallback((q: Quote, rate = DEFAULT_RATE) => {
+  const applyQuote = useCallback((q: Quote, forOutlook: string, rate = DEFAULT_RATE) => {
     setQuote(q);
     setMarket({ spot: q.price, vol: q.vol_pct, rate });
+    setLegs(templateLegs(forOutlook, q.price));
     setTarget(q.price);
     setDays(0);
     setIv(0);
@@ -119,7 +123,8 @@ export default function App() {
       setMeta(m);
       setSeed(m.default_seed);
       const fromUrl = m.outlooks.find((o) => slug(o.name) === INITIAL.outlook);
-      if (fromUrl) setOutlook(fromUrl.name);
+      const first = fromUrl?.name ?? "Steady Rise";
+      setOutlook(first);
       if (INITIAL.tf in m.timeframes) setTimeframe(INITIAL.tf);
       let q: Quote;
       try {
@@ -127,7 +132,7 @@ export default function App() {
       } catch {
         q = await fetchQuote(m.default_ticker);
       }
-      applyQuote(q);
+      applyQuote(q, first);
     } catch {
       setFatal("Can’t reach the simulator service. Start it with “uvicorn api:app” and try again.");
     }
@@ -139,11 +144,11 @@ export default function App() {
 
   // Run the simulation whenever any input changes; only the latest response is kept.
   useEffect(() => {
-    if (!market || !meta) return;
+    if (!market || !meta || !legs.length) return;
     const id = ++requestId.current;
     const ctrl = new AbortController();
     simulate(
-      { spot: market.spot, vol_pct: market.vol, rate_pct: market.rate, outlook, timeframe, target, days_passed: days, iv_shift: iv, seed },
+      { spot: market.spot, vol_pct: market.vol, rate_pct: market.rate, outlook, timeframe, target, days_passed: days, iv_shift: iv, seed, legs },
       ctrl.signal,
     )
       .then((res) => {
@@ -156,7 +161,7 @@ export default function App() {
         setSimError(e instanceof Error ? e.message : "Simulation failed. Try again.");
       });
     return () => ctrl.abort();
-  }, [market, meta, outlook, timeframe, target, days, iv, seed]);
+  }, [market, meta, outlook, legs, timeframe, target, days, iv, seed]);
 
   // Mirror the main choices in the URL so any view can be shared or bookmarked.
   useEffect(() => {
@@ -203,8 +208,15 @@ export default function App() {
     goTab("sim");
   };
 
+  /** Picking a Market Outlook tile loads that strategy's template legs. */
+  const chooseOutlook = (o: string) => {
+    setOutlook(o);
+    if (market) setLegs(templateLegs(o, market.spot));
+  };
+
   const reset = () => {
     if (!market || !meta) return;
+    setLegs(templateLegs(outlook, market.spot));
     setTarget(market.spot);
     setDays(0);
     setIv(0);
@@ -219,6 +231,7 @@ export default function App() {
   /** New market inputs (Pro tab or the inline price editor). A new price re-centres the what-if. */
   const updateMarket = (m: { spot: number; vol: number; rate: number }) => {
     if (market && m.spot !== market.spot) {
+      setLegs(templateLegs(outlook, m.spot));
       setTarget(m.spot);
       setDays(0);
       setIv(0);
@@ -238,6 +251,7 @@ export default function App() {
       vol: market.vol,
       rate: market.rate,
       outlook,
+      legs,
       strategy: data.strategy.name,
       timeframe,
       target: data.whatif.price,
@@ -262,6 +276,7 @@ export default function App() {
       setQuote(q);
       setMarket({ spot: sc.spot, vol: sc.vol, rate: sc.rate });
       setOutlook(sc.outlook);
+      setLegs(isLegs(sc.legs) ? sc.legs : templateLegs(sc.outlook, sc.spot));
       setTimeframe(sc.timeframe);
       setTarget(sc.target);
       setDays(sc.days);
@@ -279,7 +294,7 @@ export default function App() {
 
   const onSearch = async (ticker: string) => {
     const q = await fetchQuote(ticker);
-    applyQuote(q, market?.rate ?? DEFAULT_RATE);
+    applyQuote(q, outlook, market?.rate ?? DEFAULT_RATE);
     // Any stock you look up joins your watchlist (newest first), unless it's a default.
     if (!defaultTickers.includes(q.ticker)) {
       setAdded((prev) => [q.ticker, ...prev.filter((t) => t !== q.ticker)].slice(0, MAX_WATCH));
@@ -343,7 +358,7 @@ export default function App() {
     <WatchlistTab
       data={data}
       onPick={(o) => {
-        setOutlook(o);
+        chooseOutlook(o);
         goTab("sim");
       }}
     />
@@ -355,7 +370,7 @@ export default function App() {
       quote={quote}
       rate={market.rate}
       onMarket={updateMarket}
-      onRefresh={async () => applyQuote(await fetchQuote(quote.ticker, true), market.rate)}
+      onRefresh={async () => applyQuote(await fetchQuote(quote.ticker, true), outlook, market.rate)}
     />
   ) : null;
 
@@ -389,7 +404,8 @@ export default function App() {
           hrefFor={hrefFor}
           goTab={goTab}
           onSearch={onSearch}
-          onOutlook={setOutlook}
+          onOutlook={chooseOutlook}
+          legs={legs}
           onTimeframe={onTimeframe}
           onTarget={setTarget}
           onDays={setDays}
@@ -449,8 +465,8 @@ export default function App() {
           </div>
         ) : tab === "sim" ? (
           <div className="space-y-4">
-            <OutlookPills outlooks={meta.outlooks} value={outlook} onChange={setOutlook} />
-            <RewardCard data={data} />
+            <OutlookPills outlooks={meta.outlooks} value={outlook} onChange={chooseOutlook} />
+            <RewardCard data={data} legs={legs} />
             <ControlCard
               data={data}
               timeframes={meta.timeframes}

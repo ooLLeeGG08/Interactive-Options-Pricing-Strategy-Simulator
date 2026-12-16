@@ -1,7 +1,8 @@
 import { ChartArea, ChartCandlestick, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { Meta, PresetResult, SimResult } from "../api";
-import { moodLabel, money, pct, SHORT_OUTLOOK, strikeLabel, usd } from "../format";
+import { moodLabel, money, pct, SHORT_OUTLOOK, usd } from "../format";
+import { legsLabel, type LegSpec } from "../strategy";
 import { ForecastChart, WinGauge } from "./charts";
 import { Card, CardTitle, InfoTip, Slider, UnderlineTabs } from "./ui";
 
@@ -30,10 +31,9 @@ export function OutlookPills({ outlooks, value, onChange }: { outlooks: Meta["ou
 }
 
 /** Calm summary: strategy title with an info tip, three plain numbers and the win-rate gauge. */
-export function RewardCard({ data, wide = false }: { data: SimResult; wide?: boolean }) {
+export function RewardCard({ data, legs, wide = false }: { data: SimResult; legs: LegSpec[]; wide?: boolean }) {
   const a = data.analysis;
   const debit = a.entry_cost >= 0;
-  const legs = data.comparison.find((c) => c.outlook === data.strategy.outlook)?.legs ?? [];
   const stats = [
     { label: "Max Profit", value: money(a.max_profit), tone: "text-ink" },
     { label: "Max Loss", value: money(a.max_loss), tone: "text-red-600" },
@@ -48,7 +48,7 @@ export function RewardCard({ data, wide = false }: { data: SimResult; wide?: boo
         </InfoTip>
         {legs.length > 0 && (
           <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-medium tracking-tight text-slate-700" translate="no">
-            {strikeLabel(legs)}
+            {legsLabel(legs)}
           </span>
         )}
       </div>

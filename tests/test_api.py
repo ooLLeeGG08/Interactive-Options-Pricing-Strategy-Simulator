@@ -148,3 +148,47 @@ def test_network_failure_still_falls_back(monkeypatch):
     r = TestClient(app).get("/api/quote/AMD")
     assert r.status_code == 200 and r.json()["is_live"] is False
     clear_snapshot_cache()
+
+
+def legs_body(legs, **kw):
+    return body(spot=100, vol_pct=30, target=100, legs=legs, **kw)
+
+
+def test_custom_legs_are_priced_and_change_every_metric(client):
+    default = client.post("/api/simulate", json=legs_body(None)).json()
+    moved = client.post("/api/simulate", json=legs_body([
+        {"type": "call", "position": 1, "strike": 100, "quantity": 1},
+        {"type": "call", "position": -1, "strike": 115, "quantity": 1},
+    ])).json()
+    assert [l["strike"] for l in moved["strategy"]["legs"]] == [100, 115]
+    assert [l["position"] for l in moved["strategy"]["legs"]] == [1, -1]
+    for key in ("entry_cost", "max_profit", "breakevens", "win_rate"):
+        assert moved["analysis"][key] != default["analysis"][key], key
+    assert moved["payoff"]["expiry"] != default["payoff"]["expiry"]
+    # The comparison row for the current outlook reflects the edited strikes too.
+    row = next(c for c in moved["comparison"] if c["outlook"] == "Steady Rise")
+    assert [l["strike"] for l in row["legs"]] == [100, 115]
+    # Max profit = width - debit for a bull call spread.
+    assert moved["analysis"]["max_profit"] == pytest.approx(1500 - moved["analysis"]["entry_cost"], abs=1e-6)
+
+
+def test_template_legs_match_default_strategy(client):
+    default = client.post("/api/simulate", json=legs_body(None)).json()
+    same = client.post("/api/simulate", json=legs_body([
+        {"type": l["type"], "position": l["position"], "strike": l["strike"], "quantity": l["quantity"]}
+        for l in default["strategy"]["legs"]
+    ])).json()
+    assert same["analysis"] == default["analysis"]
+    assert same["greeks"] == default["greeks"]
+
+
+@pytest.mark.parametrize("legs", [
+    [],
+    [{"type": "call", "position": 1, "strike": 100}] * 5,
+    [{"type": "swap", "position": 1, "strike": 100}],
+    [{"type": "call", "position": 2, "strike": 100}],
+    [{"type": "call", "position": 1, "strike": 0}],
+    [{"type": "call", "position": 1, "strike": 100, "quantity": 0}],
+])
+def test_bad_legs_are_rejected(client, legs):
+    assert client.post("/api/simulate", json=legs_body(legs)).status_code == 422

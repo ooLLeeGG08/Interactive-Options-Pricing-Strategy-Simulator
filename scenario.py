@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -20,10 +20,12 @@ from strategies import (
     UNLIMITED,
     StrategyAnalysis,
     analyze_strategy,
+    LegSpec,
     build_strategy,
     capital_at_risk,
     expiration_pnl,
     price_grid,
+    price_legs,
 )
 
 TIMEFRAMES: dict[str, int] = {"2W": 14, "1M": 30, "3M": 91, "6M": 182}
@@ -35,6 +37,9 @@ N_PATHS, N_STEPS = 3000, 60
 PAYOFF_POINTS = 161
 SPARK_POINTS = 40
 MAX_RANGE_BARS = 20
+MAX_LEGS = 4
+MAX_QUANTITY = 100
+MAX_STRIKE = 1_000_000.0
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,7 @@ class ScenarioInputs:
     days_passed: int
     iv_shift: int  # volatility percentage points
     seed: int
+    legs: tuple[LegSpec, ...] | None = None  # client-owned legs; None = the outlook's template
 
     @property
     def expiry_days(self) -> int:
@@ -91,6 +97,7 @@ class ScenarioInputs:
         days_passed: int = 0,
         iv_shift: int = 0,
         seed: int = DEFAULT_SEED,
+        legs: Sequence[LegSpec] | None = None,
     ) -> "ScenarioInputs":
         """Validate and clamp. Raises ``ValueError`` for unusable values."""
         for name, val in (("spot", spot), ("vol_pct", vol_pct), ("rate_pct", rate_pct)):
@@ -110,7 +117,30 @@ class ScenarioInputs:
         tgt = spot if target is None or not np.isfinite(target) else min(max(float(target), lo), hi)
         days = min(max(int(days_passed), 0), TIMEFRAMES[timeframe])
         shift = min(max(int(iv_shift), IV_SHIFT_MIN), IV_SHIFT_MAX)
-        return cls(float(spot), vol_pct / 100, rate_pct / 100, outlook, timeframe, tgt, days, shift, int(seed))
+        specs = None if legs is None else validate_legs(legs)
+        return cls(float(spot), vol_pct / 100, rate_pct / 100, outlook, timeframe, tgt, days, shift, int(seed), specs)
+
+
+def validate_legs(legs: Sequence[LegSpec]) -> tuple[LegSpec, ...]:
+    """Check a client-supplied legs array. Raises ``ValueError`` for unusable legs.
+
+    Strike *ordering* is a property of each strategy and is enforced by the UI;
+    here we only reject legs the engine cannot price.
+    """
+    if not 1 <= len(legs) <= MAX_LEGS:
+        raise ValueError(f"A strategy needs 1 to {MAX_LEGS} legs")
+    out: list[LegSpec] = []
+    for option_type, position, strike, quantity in legs:
+        if option_type not in ("call", "put"):
+            raise ValueError("Leg type must be 'call' or 'put'")
+        if position not in (1, -1):
+            raise ValueError("Leg position must be 1 (long) or -1 (short)")
+        if strike is None or not np.isfinite(strike) or not 0 < strike <= MAX_STRIKE:
+            raise ValueError("Strikes must be positive finite numbers")
+        if int(quantity) != quantity or not 1 <= quantity <= MAX_QUANTITY:
+            raise ValueError(f"Quantity must be a whole number from 1 to {MAX_QUANTITY}")
+        out.append((option_type, int(position), round(float(strike), 2), int(quantity)))
+    return tuple(out)
 
 
 @lru_cache(maxsize=64)
@@ -173,7 +203,7 @@ def run_scenario(inp: ScenarioInputs) -> dict[str, Any]:
     sim = _monte_carlo(round(S0, 6), round(T, 10), round(r, 8), round(sigma, 8), inp.seed)
     terminal = sim.paths[:, -1]
 
-    legs = build_strategy(inp.outlook, S0, T, r, sigma)
+    legs = price_legs(inp.legs, S0, T, r, sigma) if inp.legs else build_strategy(inp.outlook, S0, T, r, sigma)
     analysis = analyze_strategy(legs, S0, T, r, sigma, terminal)
     risk_base = capital_at_risk(analysis)
     terminal_pnl = expiration_pnl(legs, terminal)
@@ -194,6 +224,7 @@ def run_scenario(inp: ScenarioInputs) -> dict[str, Any]:
         val = price_strategy([leg], np.array([inp.target]), T_rem, r, scen_sigma)
         leg_rows.append({
             "action": "Buy" if leg.position > 0 else "Sell",
+            "position": leg.position,
             "type": leg.option_type,
             "strike": leg.strike,
             "quantity": leg.quantity,

@@ -7,7 +7,7 @@ Serves the JSON API under /api and, once built, the React app from web/dist.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -22,6 +22,13 @@ app = FastAPI(title="What-If Trade Lab API", version="2.0.0")
 DIST = Path(__file__).resolve().parent / "web" / "dist"
 
 
+class LegIn(BaseModel):
+    type: Literal["call", "put"]
+    position: Literal[1, -1]
+    strike: float = Field(..., gt=0, le=1_000_000)
+    quantity: int = Field(1, ge=1, le=100)
+
+
 class SimulateRequest(BaseModel):
     spot: float = Field(..., ge=0.5, le=100_000)
     vol_pct: float = Field(..., ge=1, le=300)
@@ -32,6 +39,7 @@ class SimulateRequest(BaseModel):
     days_passed: int = Field(0, ge=0, le=365)
     iv_shift: int = Field(0, ge=IV_SHIFT_MIN, le=IV_SHIFT_MAX)
     seed: int = Field(DEFAULT_SEED, ge=0, le=2**32 - 1)
+    legs: list[LegIn] | None = Field(None, min_length=1, max_length=4)
 
 
 @app.get("/api/health")
@@ -97,6 +105,7 @@ def simulate(req: SimulateRequest) -> dict[str, Any]:
             spot=req.spot, vol_pct=req.vol_pct, rate_pct=req.rate_pct, outlook=req.outlook,
             timeframe=req.timeframe, target=req.target, days_passed=req.days_passed,
             iv_shift=req.iv_shift, seed=req.seed,
+            legs=None if req.legs is None else [(l.type, l.position, l.strike, l.quantity) for l in req.legs],
         )
         return run_scenario(inputs)
     except ValueError as exc:

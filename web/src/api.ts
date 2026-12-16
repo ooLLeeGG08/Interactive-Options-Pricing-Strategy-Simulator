@@ -1,3 +1,5 @@
+import type { LegSpec } from "./strategy";
+
 export type Money = number | "Unlimited";
 
 export interface Meta {
@@ -31,10 +33,12 @@ export interface SimRequest {
   days_passed: number;
   iv_shift: number;
   seed: number;
+  legs: LegSpec[];
 }
 
 export interface Leg {
   action: "Buy" | "Sell";
+  position: 1 | -1;
   type: "call" | "put";
   strike: number;
   quantity: number;
@@ -85,6 +89,8 @@ export interface SavedScenario {
   vol: number;
   rate: number;
   outlook: string;
+  /** Edited strikes; absent in scenarios saved before strikes were editable. */
+  legs?: LegSpec[];
   strategy: string;
   timeframe: string;
   target: number;

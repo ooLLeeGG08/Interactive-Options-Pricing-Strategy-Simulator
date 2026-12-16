@@ -2,7 +2,8 @@ import type { LucideIcon } from "lucide-react";
 import { ChartArea, ChartCandlestick, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fetchQuote, type Meta, type PresetResult, type PriceStatus, type Quote, type SimResult } from "../api";
-import { pct, SHORT_OUTLOOK, splitUsd, strikeLabel, usd, whenLabel } from "../format";
+import { pct, SHORT_OUTLOOK, splitUsd, usd, whenLabel } from "../format";
+import { legsLabel, type LegSpec } from "../strategy";
 import { ForecastChart, PayoffChart, Sparkline } from "./charts";
 import { HeroStats } from "./Hero";
 import { ControlCard, RewardCard } from "./Simulator";
@@ -37,6 +38,8 @@ export interface DesktopProps {
   goTab: (t: Tab) => void;
   onSearch: (ticker: string) => Promise<void>;
   onOutlook: (o: string) => void;
+  /** The current strategy's legs (strike chip and the selected tile's label). */
+  legs: LegSpec[];
   onTimeframe: (t: string) => void;
   onTarget: (v: number) => void;
   onDays: (v: number) => void;
@@ -181,13 +184,13 @@ function SimulatorGrid(p: GridProps) {
   return (
     <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
       <aside className="col-span-3 flex h-full min-h-0 flex-col gap-3 overflow-y-auto" aria-label="Strategies and watchlist">
-        <OutlookRail data={p.data} meta={p.meta} value={p.outlook} onChange={p.onOutlook} />
+        <OutlookRail meta={p.meta} value={p.outlook} legs={p.legs} onChange={p.onOutlook} />
         <QuickWatchlist meta={p.meta} items={p.watchlist} active={p.quote} onPick={p.onSearch} onRemove={p.onRemoveTicker} />
       </aside>
 
       <section className="col-span-5 flex h-full min-h-0 flex-col gap-3 xl:col-span-6" aria-label="Chart and analytics">
         <ChartCard {...p} />
-        <RewardCard data={p.data} wide />
+        <RewardCard data={p.data} legs={p.legs} wide />
       </section>
 
       <aside className="col-span-4 h-full min-h-0 xl:col-span-3" aria-label="What-if controls">
@@ -233,14 +236,13 @@ function SimulatorGrid(p: GridProps) {
   );
 }
 
-function OutlookRail({ data, meta, value, onChange }: { data: SimResult; meta: Meta; value: string; onChange: (o: string) => void }) {
+function OutlookRail({ meta, value, legs, onChange }: { meta: Meta; value: string; legs: LegSpec[]; onChange: (o: string) => void }) {
   return (
     <Card className="shrink-0 p-3.5">
       <CardTitle>Market Outlook</CardTitle>
       <div role="radiogroup" aria-label="Your hunch" className="space-y-2">
         {meta.outlooks.map((o) => {
           const on = o.name === value;
-          const row = data.comparison.find((c) => c.outlook === o.name);
           const { icon: Icon, tint } = OUTLOOK_ICON[o.name];
           return (
             <button
@@ -264,12 +266,12 @@ function OutlookRail({ data, meta, value, onChange }: { data: SimResult; meta: M
                   </span>
                 </span>
               </span>
-              {row && on && (
+              {on && legs.length > 0 && (
                 <span
                   className={`mt-1.5 inline-block rounded-md px-2 py-0.5 font-mono text-[11px] font-medium tracking-tight ${on ? "bg-white/10 text-white" : "bg-slate-100 text-slate-700"}`}
                   translate="no"
                 >
-                  {strikeLabel(row.legs)}
+                  {legsLabel(legs)}
                 </span>
               )}
             </button>

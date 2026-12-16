@@ -155,15 +155,18 @@ def strategy_strikes(outlook: str, S0: float) -> list[tuple[str, int, float]]:
     return [("put", 1, atm), ("put", -1, k_short)]
 
 
-def build_strategy(
-    outlook: str,
+LegSpec = tuple[str, int, float, int]
+"""``(option_type, position, strike, quantity)`` for one leg, before pricing."""
+
+
+def price_legs(
+    specs: Sequence[LegSpec],
     S0: float,
     T: float,
     r: float,
     sigma: float,
-    quantity: int = 1,
 ) -> list[OptionLeg]:
-    """Build the default legs for a plain-English outlook.
+    """Price any set of legs at today's market (the client-owned legs array).
 
     Entry premiums are BSM fair values at today's price ``S0``, time to
     expiration ``T`` (years), rate ``r`` and volatility ``sigma``, rounded to
@@ -174,8 +177,10 @@ def build_strategy(
         raise ValueError("T (time to expiration) must be positive")
     if not np.isfinite(sigma) or sigma <= 0:
         raise ValueError("sigma (volatility) must be positive")
+    if not specs:
+        raise ValueError("A strategy needs at least one leg")
     legs = []
-    for option_type, position, strike in strategy_strikes(outlook, S0):
+    for option_type, position, strike, quantity in specs:
         # Quote premiums in whole cents, like a real option chain, so the per-share
         # prices shown to the user add up exactly to the strategy's entry cost.
         premium = round(float(bsm_price(S0, strike, T, r, sigma, option_type)), 2)
@@ -189,6 +194,19 @@ def build_strategy(
             )
         )
     return legs
+
+
+def build_strategy(
+    outlook: str,
+    S0: float,
+    T: float,
+    r: float,
+    sigma: float,
+    quantity: int = 1,
+) -> list[OptionLeg]:
+    """Build and price the default legs for a plain-English outlook (see :func:`price_legs`)."""
+    specs = [(t, pos, k, quantity) for t, pos, k in strategy_strikes(outlook, S0)]
+    return price_legs(specs, S0, T, r, sigma)
 
 
 @dataclass(frozen=True)
