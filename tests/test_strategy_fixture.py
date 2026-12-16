@@ -17,6 +17,7 @@ FIXTURE = json.loads((Path(__file__).resolve().parents[1] / "web/src/__fixtures_
 
 @pytest.mark.parametrize("spot", list(FIXTURE))
 def test_python_templates_match_shared_fixture(spot):
-    for outlook, expected in FIXTURE[spot].items():
-        got = [[t, p, k] for t, p, k in strategy_strikes(outlook, float(spot))]
-        assert got == expected, (spot, outlook)
+    for mode, by_outlook in FIXTURE[spot].items():
+        for outlook, expected in by_outlook.items():
+            got = [[t, p, k] for t, p, k in strategy_strikes(outlook, float(spot), mode)]
+            assert got == expected, (spot, mode, outlook)

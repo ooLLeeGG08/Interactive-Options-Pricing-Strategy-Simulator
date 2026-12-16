@@ -192,3 +192,46 @@ def test_template_legs_match_default_strategy(client):
 ])
 def test_bad_legs_are_rejected(client, legs):
     assert client.post("/api/simulate", json=legs_body(legs)).status_code == 422
+
+
+def test_simple_mode_long_call_and_long_put(client):
+    call = client.post("/api/simulate", json=legs_body(None, mode="simple")).json()
+    assert call["strategy"]["name"] == "Long Call"
+    assert [(l["type"], l["position"], l["strike"]) for l in call["strategy"]["legs"]] == [("call", 1, 100)]
+    premium = call["strategy"]["legs"][0]["entry_price"]
+    a = call["analysis"]
+    assert a["max_profit"] == "Unlimited"
+    assert a["max_loss"] == pytest.approx(premium * 100)
+    assert a["breakevens"] == [pytest.approx(100 + premium)]
+    assert a["reward_risk"]["basis"] == "p90"
+
+    put = client.post("/api/simulate", json=legs_body(None, mode="simple", outlook="Crash Protection")).json()
+    assert put["strategy"]["name"] == "Long Put"
+    p = put["strategy"]["legs"][0]["entry_price"]
+    b = put["analysis"]
+    assert b["max_profit"] == pytest.approx((100 - p) * 100)  # bounded: strike minus premium
+    assert b["max_loss"] == pytest.approx(p * 100)
+    assert b["breakevens"] == [pytest.approx(100 - p)]
+    assert 0 < b["win_rate"] < 100
+
+    # Simple mode only swaps the two outlooks that have a one-leg version.
+    names = {c["outlook"]: c["strategy"] for c in put["comparison"]}
+    assert names == {"Steady Rise": "Long Call", "Big Move Either Way": "Long Straddle",
+                     "Stay in a Calm Range": "Iron Condor", "Crash Protection": "Long Put"}
+
+
+def test_simple_mode_win_rate_matches_monte_carlo(client):
+    """Win rate for one leg comes from the same simulated terminal prices as every other strategy."""
+    res = client.post("/api/simulate", json=legs_body(None, mode="simple")).json()
+    inp = ScenarioInputs.create(spot=100, vol_pct=30, rate_pct=4.5, outlook="Steady Rise", timeframe="1M", mode="simple")
+    assert run_scenario(inp)["analysis"]["win_rate"] == res["analysis"]["win_rate"]
+
+
+def test_meta_lists_simple_variants(client):
+    outlooks = {o["name"]: o["simple_strategy"] for o in client.get("/api/meta").json()["outlooks"]}
+    assert outlooks == {"Steady Rise": "Long Call", "Big Move Either Way": None,
+                        "Stay in a Calm Range": None, "Crash Protection": "Long Put"}
+
+
+def test_bad_mode_is_rejected(client):
+    assert client.post("/api/simulate", json=legs_body(None, mode="fancy")).status_code == 422

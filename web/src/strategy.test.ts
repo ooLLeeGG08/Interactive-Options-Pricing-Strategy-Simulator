@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./__fixtures__/templates.json";
-import { keepsOrder, legsLabel, maxStrike, roundStrike, stepStrike, strikeGroups, strikeIncrement, strikeStep, templateLegs, type LegSpec } from "./strategy";
+import { keepsOrder, legsLabel, maxStrike, roundStrike, stepStrike, strikeGroups, strikeIncrement, strikeStep, templateLegs, type LegSpec, type Mode } from "./strategy";
 
 describe("templateLegs", () => {
   // The same fixture is checked against strategies.strategy_strikes in tests/test_strategy_fixture.py,
   // so the client templates and the Python engine cannot drift apart.
-  for (const [spot, byOutlook] of Object.entries(fixture as unknown as Record<string, Record<string, [string, number, number][]>>)) {
-    for (const [outlook, expected] of Object.entries(byOutlook)) {
-      it(`${outlook} at $${spot} matches the Python engine`, () => {
-        const legs = templateLegs(outlook, Number(spot));
-        expect(legs.map((l) => [l.type, l.position, l.strike])).toEqual(expected);
-      });
+  type Fixture = Record<string, Record<Mode, Record<string, [string, number, number][]>>>;
+  for (const [spot, byMode] of Object.entries(fixture as unknown as Fixture)) {
+    for (const [mode, byOutlook] of Object.entries(byMode) as [Mode, Record<string, [string, number, number][]>][]) {
+      for (const [outlook, expected] of Object.entries(byOutlook)) {
+        it(`${outlook} (${mode}) at $${spot} matches the Python engine`, () => {
+          const legs = templateLegs(outlook, Number(spot), mode);
+          expect(legs.map((l) => [l.type, l.position, l.strike])).toEqual(expected);
+        });
+      }
     }
   }
+
+  it("simple mode: one long leg for Steady Rise / Crash Protection, spreads elsewhere", () => {
+    expect(templateLegs("Steady Rise", 100, "simple")).toEqual([{ type: "call", position: 1, strike: 100, quantity: 1 }]);
+    expect(templateLegs("Crash Protection", 100, "simple")).toEqual([{ type: "put", position: 1, strike: 100, quantity: 1 }]);
+    expect(templateLegs("Stay in a Calm Range", 100, "simple")).toHaveLength(4);
+    expect(templateLegs("Big Move Either Way", 100, "simple")).toHaveLength(2);
+  });
 
   it("rejects unknown outlooks", () => {
     expect(() => templateLegs("Moon", 100)).toThrow("Unknown outlook");

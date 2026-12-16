@@ -2,13 +2,30 @@ import { ChartArea, ChartCandlestick, ChevronRight, Minus, Plus } from "lucide-r
 import { useState } from "react";
 import type { Meta, PresetResult, SimResult } from "../api";
 import { moodLabel, money, pct, SHORT_OUTLOOK, usd } from "../format";
-import { stepStrike, strikeGroups, type LegSpec } from "../strategy";
+import { stepStrike, strikeGroups, type LegSpec, type Mode } from "../strategy";
 import { ForecastChart, WinGauge } from "./charts";
-import { Card, CardTitle, InfoTip, Slider, UnderlineTabs } from "./ui";
+import { Card, CardTitle, InfoTip, ModeToggle, Slider, UnderlineTabs } from "./ui";
 
-export function OutlookPills({ outlooks, value, onChange }: { outlooks: Meta["outlooks"]; value: string; onChange: (v: string) => void }) {
+export function OutlookPills({
+  outlooks,
+  value,
+  onChange,
+  mode,
+  onMode,
+}: {
+  outlooks: Meta["outlooks"];
+  value: string;
+  onChange: (v: string) => void;
+  mode: Mode;
+  onMode: (m: Mode) => void;
+}) {
   return (
-    <div role="radiogroup" aria-label="Your hunch" className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 py-1">
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[15px] font-semibold text-ink">Market Outlook</h2>
+        <ModeToggle value={mode} onChange={onMode} />
+      </div>
+    <div role="radiogroup" aria-label="Your hunch" className="no-scrollbar -mx-5 mt-2 flex gap-2 overflow-x-auto px-5 py-1">
       {outlooks.map((o) => {
         const on = o.name === value;
         return (
@@ -26,6 +43,7 @@ export function OutlookPills({ outlooks, value, onChange }: { outlooks: Meta["ou
           </button>
         );
       })}
+    </div>
     </div>
   );
 }

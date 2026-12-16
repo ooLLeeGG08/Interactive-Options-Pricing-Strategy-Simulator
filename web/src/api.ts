@@ -1,11 +1,12 @@
-import type { LegSpec } from "./strategy";
+import type { LegSpec, Mode } from "./strategy";
 
 export type Money = number | "Unlimited";
 
 export interface Meta {
   default_ticker: string;
   default_seed: number;
-  outlooks: { name: string; strategy: string; tagline: string; explanation: string }[];
+  /** `simple_strategy`: the one-leg strategy in Simple mode, or null when the outlook keeps its spread. */
+  outlooks: { name: string; strategy: string; tagline: string; explanation: string; simple_strategy: string | null }[];
   timeframes: Record<string, number>;
   iv_shift_range: [number, number];
   presets: { id: string; label: string; description: string }[];
@@ -34,6 +35,7 @@ export interface SimRequest {
   iv_shift: number;
   seed: number;
   legs: LegSpec[];
+  mode: Mode;
 }
 
 export interface Leg {
@@ -91,6 +93,7 @@ export interface SavedScenario {
   outlook: string;
   /** Edited strikes; absent in scenarios saved before strikes were editable. */
   legs?: LegSpec[];
+  mode?: Mode;
   strategy: string;
   timeframe: string;
   target: number;
@@ -118,7 +121,7 @@ export interface PresetResult {
 
 export interface SimResult {
   inputs: SimRequest & { expiry_days: number; target_min: number; target_max: number };
-  strategy: { outlook: string; name: string; tagline: string; explanation: string; legs: Leg[] };
+  strategy: { outlook: string; mode: Mode; name: string; tagline: string; explanation: string; legs: Leg[] };
   analysis: {
     entry_cost: number;
     max_loss: Money;

@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { Check, Info, Pencil, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PriceStatus } from "../api";
+import type { Mode } from "../strategy";
 import { usd } from "../format";
 
 export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
@@ -88,6 +89,36 @@ export function UnderlineTabs<T extends string>({ options, value, onChange, labe
                 active ? "opacity-100" : "opacity-0"
               }`}
             />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Compact "Simple | Spreads" switch for the Market Outlook header. */
+export function ModeToggle({ value, onChange, className = "" }: { value: Mode; onChange: (m: Mode) => void; className?: string }) {
+  const options: { value: Mode; label: string; hint: string }[] = [
+    { value: "simple", label: "Simple", hint: "One option: Long Call or Long Put" },
+    { value: "spreads", label: "Spreads", hint: "Multi-leg spreads" },
+  ];
+  return (
+    <div role="radiogroup" aria-label="Strategy style" className={`inline-flex shrink-0 rounded-full bg-slate-100 p-0.5 ${className}`}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            title={o.hint}
+            onClick={() => onChange(o.value)}
+            className={`h-8 rounded-full px-3 text-xs font-semibold transition-[color,background-color,box-shadow] duration-200 ${
+              on ? "bg-white text-ink shadow-sm" : "text-slate-500 hover:text-ink"
+            }`}
+          >
+            {o.label}
           </button>
         );
       })}
@@ -280,9 +311,10 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
         aria-labelledby={titleId}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-[360px] space-y-3 overflow-y-auto overscroll-contain rounded-3xl bg-white p-5 shadow-2xl outline-none"
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-[360px] flex-col overflow-hidden rounded-3xl bg-white shadow-2xl outline-none"
       >
-        <div className="flex items-center justify-between gap-3">
+        {/* Header and footer stay put; only the body scrolls, so Close / Save never leave the screen. */}
+        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-4">
           <h2 id={titleId} className="text-base font-semibold text-ink">
             {title}
           </h2>
@@ -295,8 +327,8 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
             <X size={18} aria-hidden="true" />
           </button>
         </div>
-        {children}
-        <div className="flex gap-2.5 pt-1">{footer}</div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 pb-3 pt-1">{children}</div>
+        <div className="flex shrink-0 gap-2.5 border-t border-slate-100 px-5 py-4">{footer}</div>
       </div>
     </div>
   );

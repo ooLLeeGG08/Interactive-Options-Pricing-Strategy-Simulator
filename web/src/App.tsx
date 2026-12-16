@@ -8,7 +8,7 @@ import { ProTab, ScenariosTab, WatchlistTab } from "./components/Tabs";
 import { BottomNav, type NavItem } from "./components/ui";
 import { DesktopApp } from "./components/Desktop";
 import { useMediaQuery } from "./useMediaQuery";
-import { isLegs, templateLegs, type LegSpec } from "./strategy";
+import { isLegs, templateLegs, type LegSpec, type Mode } from "./strategy";
 
 type Tab = "sim" | "watch" | "scen" | "pro";
 
@@ -35,7 +35,7 @@ const DEFAULT_RATE = 4.5;
 const TABS: Tab[] = ["sim", "watch", "scen", "pro"];
 const slug = (outlook: string) => outlook.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
 
-/** Deep-link state: ?ticker=AAPL&outlook=steady-rise&tf=1M&tab=sim */
+/** Deep-link state: ?ticker=AAPL&outlook=steady-rise&tf=1M&mode=simple&tab=sim */
 function readUrl() {
   const p = new URLSearchParams(window.location.search);
   const tab = p.get("tab") as Tab | null;
@@ -44,14 +44,16 @@ function readUrl() {
     ticker: p.get("ticker")?.toUpperCase() ?? "",
     outlook: p.get("outlook") ?? "",
     tf: p.get("tf") ?? "",
+    mode: (p.get("mode") === "simple" ? "simple" : "spreads") as Mode,
   };
 }
 
-function urlFor(state: { ticker?: string; outlook: string; tf: string; tab: Tab }) {
+function urlFor(state: { ticker?: string; outlook: string; tf: string; mode: Mode; tab: Tab }) {
   const p = new URLSearchParams();
   if (state.ticker) p.set("ticker", state.ticker);
   p.set("outlook", slug(state.outlook));
   p.set("tf", state.tf);
+  if (state.mode === "simple") p.set("mode", "simple");
   if (state.tab !== "sim") p.set("tab", state.tab);
   return `?${p.toString()}`;
 }
@@ -88,6 +90,8 @@ export default function App() {
   const [outlook, setOutlook] = useState("Steady Rise");
   /** The strategy itself. Tiles load a template; the chip, chart, metrics and modal all follow these legs. */
   const [legs, setLegs] = useState<LegSpec[]>([]);
+  /** Simple (one option) vs Spreads for the outlooks that have a one-leg version. */
+  const [mode, setMode] = useState<Mode>(INITIAL.mode);
   const [timeframe, setTimeframe] = useState("1M");
   const [target, setTarget] = useState(0);
   const [days, setDays] = useState(0);
@@ -107,10 +111,10 @@ export default function App() {
   const [added, setAdded] = useState<string[]>(loadWatch);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
 
-  const applyQuote = useCallback((q: Quote, forOutlook: string, rate = DEFAULT_RATE) => {
+  const applyQuote = useCallback((q: Quote, forOutlook: string, forMode: Mode, rate = DEFAULT_RATE) => {
     setQuote(q);
     setMarket({ spot: q.price, vol: q.vol_pct, rate });
-    setLegs(templateLegs(forOutlook, q.price));
+    setLegs(templateLegs(forOutlook, q.price, forMode));
     setTarget(q.price);
     setDays(0);
     setIv(0);
@@ -132,7 +136,7 @@ export default function App() {
       } catch {
         q = await fetchQuote(m.default_ticker);
       }
-      applyQuote(q, first);
+      applyQuote(q, first, INITIAL.mode);
     } catch {
       setFatal("Can’t reach the simulator service. Start it with “uvicorn api:app” and try again.");
     }
@@ -148,7 +152,7 @@ export default function App() {
     const id = ++requestId.current;
     const ctrl = new AbortController();
     simulate(
-      { spot: market.spot, vol_pct: market.vol, rate_pct: market.rate, outlook, timeframe, target, days_passed: days, iv_shift: iv, seed, legs },
+      { spot: market.spot, vol_pct: market.vol, rate_pct: market.rate, outlook, timeframe, target, days_passed: days, iv_shift: iv, seed, legs, mode },
       ctrl.signal,
     )
       .then((res) => {
@@ -161,13 +165,13 @@ export default function App() {
         setSimError(e instanceof Error ? e.message : "Simulation failed. Try again.");
       });
     return () => ctrl.abort();
-  }, [market, meta, outlook, legs, timeframe, target, days, iv, seed]);
+  }, [market, meta, outlook, mode, legs, timeframe, target, days, iv, seed]);
 
   // Mirror the main choices in the URL so any view can be shared or bookmarked.
   useEffect(() => {
     if (!meta) return;
-    window.history.replaceState(null, "", urlFor({ ticker: quote?.ticker, outlook, tf: timeframe, tab }));
-  }, [meta, quote, outlook, timeframe, tab]);
+    window.history.replaceState(null, "", urlFor({ ticker: quote?.ticker, outlook, tf: timeframe, mode, tab }));
+  }, [meta, quote, outlook, timeframe, mode, tab]);
 
   useEffect(() => {
     try {
@@ -211,12 +215,18 @@ export default function App() {
   /** Picking a Market Outlook tile loads that strategy's template legs. */
   const chooseOutlook = (o: string) => {
     setOutlook(o);
-    if (market) setLegs(templateLegs(o, market.spot));
+    if (market) setLegs(templateLegs(o, market.spot, mode));
+  };
+
+  /** Simple | Spreads toggle: reload the current outlook's template in the new style. */
+  const chooseMode = (m: Mode) => {
+    setMode(m);
+    if (market) setLegs(templateLegs(outlook, market.spot, m));
   };
 
   const reset = () => {
     if (!market || !meta) return;
-    setLegs(templateLegs(outlook, market.spot));
+    setLegs(templateLegs(outlook, market.spot, mode));
     setTarget(market.spot);
     setDays(0);
     setIv(0);
@@ -231,7 +241,7 @@ export default function App() {
   /** New market inputs (Pro tab or the inline price editor). A new price re-centres the what-if. */
   const updateMarket = (m: { spot: number; vol: number; rate: number }) => {
     if (market && m.spot !== market.spot) {
-      setLegs(templateLegs(outlook, m.spot));
+      setLegs(templateLegs(outlook, m.spot, mode));
       setTarget(m.spot);
       setDays(0);
       setIv(0);
@@ -251,6 +261,7 @@ export default function App() {
       vol: market.vol,
       rate: market.rate,
       outlook,
+      mode,
       legs,
       strategy: data.strategy.name,
       timeframe,
@@ -276,7 +287,9 @@ export default function App() {
       setQuote(q);
       setMarket({ spot: sc.spot, vol: sc.vol, rate: sc.rate });
       setOutlook(sc.outlook);
-      setLegs(isLegs(sc.legs) ? sc.legs : templateLegs(sc.outlook, sc.spot));
+      const scMode: Mode = sc.mode === "simple" ? "simple" : "spreads";
+      setMode(scMode);
+      setLegs(isLegs(sc.legs) ? sc.legs : templateLegs(sc.outlook, sc.spot, scMode));
       setTimeframe(sc.timeframe);
       setTarget(sc.target);
       setDays(sc.days);
@@ -294,7 +307,7 @@ export default function App() {
 
   const onSearch = async (ticker: string) => {
     const q = await fetchQuote(ticker);
-    applyQuote(q, outlook, market?.rate ?? DEFAULT_RATE);
+    applyQuote(q, outlook, mode, market?.rate ?? DEFAULT_RATE);
     // Any stock you look up joins your watchlist (newest first), unless it's a default.
     if (!defaultTickers.includes(q.ticker)) {
       setAdded((prev) => [q.ticker, ...prev.filter((t) => t !== q.ticker)].slice(0, MAX_WATCH));
@@ -352,7 +365,7 @@ export default function App() {
     ticketOpen && data && quote && status ? (
       <TradeTicket data={data} ticker={quote.ticker} status={status} saved={ticketSaved} onSave={saveScenario} onClose={() => setTicketOpen(false)} />
     ) : null;
-  const hrefFor = (t: Tab) => urlFor({ ticker: quote?.ticker, outlook, tf: timeframe, tab: t });
+  const hrefFor = (t: Tab) => urlFor({ ticker: quote?.ticker, outlook, tf: timeframe, mode, tab: t });
 
   const otherTab = !ready ? null : tab === "watch" ? (
     <WatchlistTab
@@ -370,7 +383,7 @@ export default function App() {
       quote={quote}
       rate={market.rate}
       onMarket={updateMarket}
-      onRefresh={async () => applyQuote(await fetchQuote(quote.ticker, true), outlook, market.rate)}
+      onRefresh={async () => applyQuote(await fetchQuote(quote.ticker, true), outlook, mode, market.rate)}
     />
   ) : null;
 
@@ -405,6 +418,8 @@ export default function App() {
           goTab={goTab}
           onSearch={onSearch}
           onOutlook={chooseOutlook}
+          mode={mode}
+          onMode={chooseMode}
           legs={legs}
           onLegs={setLegs}
           onTimeframe={onTimeframe}
@@ -466,7 +481,7 @@ export default function App() {
           </div>
         ) : tab === "sim" ? (
           <div className="space-y-4">
-            <OutlookPills outlooks={meta.outlooks} value={outlook} onChange={chooseOutlook} />
+            <OutlookPills outlooks={meta.outlooks} value={outlook} onChange={chooseOutlook} mode={mode} onMode={chooseMode} />
             <RewardCard data={data} legs={legs} onLegs={setLegs} />
             <ControlCard
               data={data}

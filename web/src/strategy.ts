@@ -10,6 +10,12 @@ import { strikeLabel } from "./format";
 
 export type OptionType = "call" | "put";
 
+/** "simple": Steady Rise is a Long Call and Crash Protection a Long Put. Other outlooks keep their spreads. */
+export type Mode = "spreads" | "simple";
+
+/** Outlooks with a one-leg version in Simple mode (mirrors `strategies.SIMPLE_OUTLOOKS`). */
+export const SIMPLE_LEG: Record<string, OptionType> = { "Steady Rise": "call", "Crash Protection": "put" };
+
 /** One option line: +1 long (bought) or -1 short (sold), quantity in contracts of 100 shares. */
 export interface LegSpec {
   type: OptionType;
@@ -49,9 +55,10 @@ const leg = (type: OptionType, position: 1 | -1, strike: number): LegSpec => ({ 
  * ATM for the main leg, the other strikes a fixed % away, snapped to the strike grid
  * and forced apart so cheap stocks still get distinct, ordered strikes.
  */
-export function templateLegs(outlook: string, spot: number): LegSpec[] {
+export function templateLegs(outlook: string, spot: number, mode: Mode = "spreads"): LegSpec[] {
   const inc = strikeIncrement(spot);
   const atm = roundStrike(spot, inc);
+  if (mode === "simple" && SIMPLE_LEG[outlook]) return [leg(SIMPLE_LEG[outlook], 1, atm)];
   switch (outlook) {
     case "Steady Rise": {
       let kShort = roundStrike(1.05 * spot, inc);

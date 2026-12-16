@@ -3,13 +3,13 @@ import { ChartArea, ChartCandlestick, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fetchQuote, type Meta, type PresetResult, type PriceStatus, type Quote, type SimResult } from "../api";
 import { pct, SHORT_OUTLOOK, splitUsd, usd, whenLabel } from "../format";
-import { legsLabel, type LegSpec } from "../strategy";
+import { legsLabel, type LegSpec, type Mode } from "../strategy";
 import { ForecastChart, PayoffChart, Sparkline } from "./charts";
 import { HeroStats } from "./Hero";
 import { ControlCard, RewardCard } from "./Simulator";
 import { OUTLOOK_ICON } from "./Tabs";
 import { TickerSearch } from "./TickerSearch";
-import { Card, CardTitle, PriceEdit, StatusPill } from "./ui";
+import { Card, CardTitle, ModeToggle, PriceEdit, StatusPill } from "./ui";
 
 export type Tab = "sim" | "watch" | "scen" | "pro";
 
@@ -41,6 +41,8 @@ export interface DesktopProps {
   /** The current strategy's legs (strike chip and the selected tile's label). */
   legs: LegSpec[];
   onLegs: (legs: LegSpec[]) => void;
+  mode: Mode;
+  onMode: (m: Mode) => void;
   onTimeframe: (t: string) => void;
   onTarget: (v: number) => void;
   onDays: (v: number) => void;
@@ -185,7 +187,7 @@ function SimulatorGrid(p: GridProps) {
   return (
     <div className="grid min-h-0 flex-1 grid-cols-12 gap-4">
       <aside className="col-span-3 flex h-full min-h-0 flex-col gap-3 overflow-y-auto" aria-label="Strategies and watchlist">
-        <OutlookRail meta={p.meta} value={p.outlook} legs={p.legs} onChange={p.onOutlook} />
+        <OutlookRail meta={p.meta} value={p.outlook} legs={p.legs} onChange={p.onOutlook} mode={p.mode} onMode={p.onMode} />
         <QuickWatchlist meta={p.meta} items={p.watchlist} active={p.quote} onPick={p.onSearch} onRemove={p.onRemoveTicker} />
       </aside>
 
@@ -237,10 +239,24 @@ function SimulatorGrid(p: GridProps) {
   );
 }
 
-function OutlookRail({ meta, value, legs, onChange }: { meta: Meta; value: string; legs: LegSpec[]; onChange: (o: string) => void }) {
+function OutlookRail({
+  meta,
+  value,
+  legs,
+  onChange,
+  mode,
+  onMode,
+}: {
+  meta: Meta;
+  value: string;
+  legs: LegSpec[];
+  onChange: (o: string) => void;
+  mode: Mode;
+  onMode: (m: Mode) => void;
+}) {
   return (
     <Card className="shrink-0 p-3.5">
-      <CardTitle>Market Outlook</CardTitle>
+      <CardTitle aside={<ModeToggle value={mode} onChange={onMode} />}>Market Outlook</CardTitle>
       <div role="radiogroup" aria-label="Your hunch" className="space-y-2">
         {meta.outlooks.map((o) => {
           const on = o.name === value;

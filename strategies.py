@@ -79,6 +79,43 @@ OUTLOOKS: dict[str, Outlook] = {
 }
 
 
+MODES: tuple[str, ...] = ("spreads", "simple")
+
+# "Simple" mode swaps two outlooks for a single option. Big Move and Calm Range have
+# no one-leg equivalent and keep their spreads.
+SIMPLE_OUTLOOKS: dict[str, Outlook] = {
+    "Steady Rise": Outlook(
+        name="Steady Rise",
+        strategy_name="Long Call",
+        emoji="📈",
+        tagline=OUTLOOKS["Steady Rise"].tagline,
+        explanation=(
+            "Buy one call at today’s price. You profit if the stock ends above the strike plus "
+            "what you paid; the most you can lose is that premium, and the upside has no cap."
+        ),
+    ),
+    "Crash Protection": Outlook(
+        name="Crash Protection",
+        strategy_name="Long Put",
+        emoji="🛡️",
+        tagline=OUTLOOKS["Crash Protection"].tagline,
+        explanation=(
+            "Buy one put at today’s price. It gains value as the stock falls below the strike; "
+            "the most you can lose is the premium, and the most you can make is the strike minus it."
+        ),
+    ),
+}
+
+
+def outlook_for(outlook: str, mode: str = "spreads") -> Outlook:
+    """The strategy behind ``outlook`` in ``mode`` ("spreads" or "simple")."""
+    if outlook not in OUTLOOKS:
+        raise ValueError(f"Unknown outlook {outlook!r}. Choose one of {list(OUTLOOKS)}")
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {list(MODES)}")
+    return SIMPLE_OUTLOOKS.get(outlook, OUTLOOKS[outlook]) if mode == "simple" else OUTLOOKS[outlook]
+
+
 def strike_increment(S0: float) -> float:
     """Return a realistic strike spacing for a stock trading at ``S0``."""
     if not np.isfinite(S0) or S0 <= 0:
@@ -104,16 +141,20 @@ def _bump(value: float, increment: float, steps: int) -> float:
     return round(value + steps * increment, 2)
 
 
-def strategy_strikes(outlook: str, S0: float) -> list[tuple[str, int, float]]:
+def strategy_strikes(outlook: str, S0: float, mode: str = "spreads") -> list[tuple[str, int, float]]:
     """Return ``(option_type, position, strike)`` tuples for an outlook.
 
     Strikes are rounded to clean increments and forced to be distinct and
     correctly ordered even for very cheap stocks.
     """
-    if outlook not in OUTLOOKS:
-        raise ValueError(f"Unknown outlook {outlook!r}. Choose one of {list(OUTLOOKS)}")
+    strategy = outlook_for(outlook, mode).strategy_name
     inc = strike_increment(S0)
     atm = round_strike(S0, inc)
+
+    if strategy == "Long Call":
+        return [("call", 1, atm)]
+    if strategy == "Long Put":
+        return [("put", 1, atm)]
 
     if outlook == "Steady Rise":
         k_short = round_strike(1.05 * S0, inc)
@@ -203,9 +244,10 @@ def build_strategy(
     r: float,
     sigma: float,
     quantity: int = 1,
+    mode: str = "spreads",
 ) -> list[OptionLeg]:
     """Build and price the default legs for a plain-English outlook (see :func:`price_legs`)."""
-    specs = [(t, pos, k, quantity) for t, pos, k in strategy_strikes(outlook, S0)]
+    specs = [(t, pos, k, quantity) for t, pos, k in strategy_strikes(outlook, S0, mode)]
     return price_legs(specs, S0, T, r, sigma)
 
 

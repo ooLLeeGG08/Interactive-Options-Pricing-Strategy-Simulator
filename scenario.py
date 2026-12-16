@@ -16,6 +16,7 @@ import numpy as np
 
 from pricing_engine import DAYS_PER_YEAR, GBMSimulation, price_strategy, simulate_gbm_paths
 from strategies import (
+    MODES,
     OUTLOOKS,
     UNLIMITED,
     StrategyAnalysis,
@@ -24,6 +25,7 @@ from strategies import (
     build_strategy,
     capital_at_risk,
     expiration_pnl,
+    outlook_for,
     price_grid,
     price_legs,
 )
@@ -76,6 +78,7 @@ class ScenarioInputs:
     iv_shift: int  # volatility percentage points
     seed: int
     legs: tuple[LegSpec, ...] | None = None  # client-owned legs; None = the outlook's template
+    mode: str = "spreads"  # "simple": Steady Rise -> Long Call, Crash Protection -> Long Put
 
     @property
     def expiry_days(self) -> int:
@@ -98,6 +101,7 @@ class ScenarioInputs:
         iv_shift: int = 0,
         seed: int = DEFAULT_SEED,
         legs: Sequence[LegSpec] | None = None,
+        mode: str = "spreads",
     ) -> "ScenarioInputs":
         """Validate and clamp. Raises ``ValueError`` for unusable values."""
         for name, val in (("spot", spot), ("vol_pct", vol_pct), ("rate_pct", rate_pct)):
@@ -111,6 +115,8 @@ class ScenarioInputs:
             raise ValueError("rate_pct must be between 0 and 20")
         if outlook not in OUTLOOKS:
             raise ValueError(f"outlook must be one of {list(OUTLOOKS)}")
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {list(MODES)}")
         if timeframe not in TIMEFRAMES:
             raise ValueError(f"timeframe must be one of {list(TIMEFRAMES)}")
         lo, hi = spot * (1 - TARGET_RANGE), spot * (1 + TARGET_RANGE)
@@ -118,7 +124,7 @@ class ScenarioInputs:
         days = min(max(int(days_passed), 0), TIMEFRAMES[timeframe])
         shift = min(max(int(iv_shift), IV_SHIFT_MIN), IV_SHIFT_MAX)
         specs = None if legs is None else validate_legs(legs)
-        return cls(float(spot), vol_pct / 100, rate_pct / 100, outlook, timeframe, tgt, days, shift, int(seed), specs)
+        return cls(float(spot), vol_pct / 100, rate_pct / 100, outlook, timeframe, tgt, days, shift, int(seed), specs, mode)
 
 
 def validate_legs(legs: Sequence[LegSpec]) -> tuple[LegSpec, ...]:
@@ -203,7 +209,7 @@ def run_scenario(inp: ScenarioInputs) -> dict[str, Any]:
     sim = _monte_carlo(round(S0, 6), round(T, 10), round(r, 8), round(sigma, 8), inp.seed)
     terminal = sim.paths[:, -1]
 
-    legs = price_legs(inp.legs, S0, T, r, sigma) if inp.legs else build_strategy(inp.outlook, S0, T, r, sigma)
+    legs = price_legs(inp.legs, S0, T, r, sigma) if inp.legs else build_strategy(inp.outlook, S0, T, r, sigma, mode=inp.mode)
     analysis = analyze_strategy(legs, S0, T, r, sigma, terminal)
     risk_base = capital_at_risk(analysis)
     terminal_pnl = expiration_pnl(legs, terminal)
@@ -256,8 +262,9 @@ def run_scenario(inp: ScenarioInputs) -> dict[str, Any]:
     # Strategy comparison at the same what-if coordinates.
     spark_x = np.linspace(S0 * 0.8, S0 * 1.2, SPARK_POINTS)
     comparison = []
-    for name, outlook in OUTLOOKS.items():
-        o_legs = legs if name == inp.outlook else build_strategy(name, S0, T, r, sigma)
+    for name in OUTLOOKS:
+        outlook = outlook_for(name, inp.mode)
+        o_legs = legs if name == inp.outlook else build_strategy(name, S0, T, r, sigma, mode=inp.mode)
         o_an = analysis if name == inp.outlook else analyze_strategy(o_legs, S0, T, r, sigma, terminal)
         o_pnl = _whatif_pnl(o_legs, inp.target, T_rem, r, scen_sigma)
         comparison.append({
@@ -291,17 +298,17 @@ def run_scenario(inp: ScenarioInputs) -> dict[str, Any]:
             "pnl": round(p_pnl, 4), "pnl_pct": _pct(p_pnl, risk_base),
         })
 
-    outlook = OUTLOOKS[inp.outlook]
+    outlook = outlook_for(inp.outlook, inp.mode)
     return {
         "inputs": {
             "spot": S0, "vol_pct": round(sigma * 100, 4), "rate_pct": round(r * 100, 4),
             "outlook": inp.outlook, "timeframe": inp.timeframe, "expiry_days": inp.expiry_days,
             "target": round(inp.target, 4), "target_min": round(S0 * (1 - TARGET_RANGE), 2),
             "target_max": round(S0 * (1 + TARGET_RANGE), 2), "days_passed": inp.days_passed,
-            "iv_shift": inp.iv_shift, "seed": inp.seed,
+            "iv_shift": inp.iv_shift, "seed": inp.seed, "mode": inp.mode,
         },
         "strategy": {
-            "outlook": inp.outlook, "name": outlook.strategy_name, "tagline": outlook.tagline,
+            "outlook": inp.outlook, "mode": inp.mode, "name": outlook.strategy_name, "tagline": outlook.tagline,
             "explanation": outlook.explanation, "legs": leg_rows,
         },
         "analysis": {

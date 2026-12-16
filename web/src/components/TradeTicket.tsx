@@ -35,6 +35,7 @@ export function TradeTicket({ data, ticker, status, saved, onSave, onClose }: Ti
   // Accounting: Net P&L = initial cash flow (−debit / +credit) + current liquidation value of all legs.
   const initialCash = -a.entry_cost;
   const atExpiry = w.days_left <= 0;
+  const multi = data.strategy.legs.length > 1;
 
   return (
     <Modal
@@ -72,11 +73,11 @@ export function TradeTicket({ data, ticker, status, saved, onSave, onClose }: Ti
       <ul className="num divide-y divide-slate-200/70 rounded-2xl bg-slate-50 px-3.5 text-sm">
         {data.strategy.legs.map((l, idx) => (
           <li key={idx} className="flex items-center justify-between gap-3 py-2">
-            <span className="text-ink">
+            <span className="min-w-0 text-ink">
               <span className={`font-semibold ${l.action === "Buy" ? "text-emerald-700" : "text-red-600"}`}>{l.action}</span> {l.quantity} {usd(l.strike)}{" "}
               {l.type === "call" ? "Call" : "Put"}
             </span>
-            <span className="text-xs text-slate-600">{usd(l.entry_price)}/sh</span>
+            <span className="shrink-0 text-xs text-slate-600">{usd(l.entry_price)}/sh</span>
           </li>
         ))}
         <li className="flex items-center justify-between gap-3 py-2 font-semibold text-ink">
@@ -122,16 +123,17 @@ export function TradeTicket({ data, ticker, status, saved, onSave, onClose }: Ti
                   {atExpiry
                     ? " (intrinsic value at expiration)."
                     : ` with ${w.days_left} day${w.days_left === 1 ? "" : "s"} left at ${w.vol_pct.toFixed(1)}% IV (intrinsic + remaining time value).`}
-                  {data.strategy.legs.length > 1 && " Longs add, shorts subtract:"}
+                  {multi && " Longs add, shorts subtract:"}
                 </p>
-                {data.strategy.legs.length > 1 && (
+                {/* One row per leg, straight from the legs array; a single leg needs no itemised list. */}
+                {multi && (
                   <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
                     {data.strategy.legs.map((l, idx) => (
-                      <li key={idx} className="flex justify-between gap-3">
-                        <span>
+                      <li key={idx} className="flex items-baseline justify-between gap-3">
+                        <span className="min-w-0">
                           {l.action} {l.quantity} {usd(l.strike)} {l.type === "call" ? "Call" : "Put"}
                         </span>
-                        <span>{usd(l.whatif_value, { signed: true })}</span>
+                        <span className="shrink-0">{usd(l.whatif_value, { signed: true })}</span>
                       </li>
                     ))}
                   </ul>
@@ -143,7 +145,7 @@ export function TradeTicket({ data, ticker, status, saved, onSave, onClose }: Ti
                   <dd className="font-semibold text-ink">{usd(initialCash, { signed: true })}</dd>
                 </div>
                 <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-                  Premiums {debit ? "paid" : "collected"} × 100 (1 contract = 100 shares).
+                  {multi ? `Premiums ${debit ? "paid" : "collected"}` : `Premium ${debit ? "paid" : "collected"}`} × 100 (1 contract = 100 shares).
                 </p>
               </div>
               <div className="flex items-baseline justify-between gap-3 border-t border-slate-200 pt-2.5">
@@ -158,7 +160,15 @@ export function TradeTicket({ data, ticker, status, saved, onSave, onClose }: Ti
       <dl className="num grid grid-cols-2 gap-2 text-sm">
         <div className="rounded-xl bg-slate-50 px-3 py-2">
           <dt className="text-[11px] text-slate-600">Break-Even</dt>
-          <dd className="font-semibold text-ink">{a.breakevens.length ? a.breakevens.map((b) => usd(b)).join(" / ") : "None"}</dd>
+          <dd className="font-semibold text-ink">
+            {a.breakevens.length
+              ? a.breakevens.map((b) => (
+                  <span key={b} className="block">
+                    {usd(b)}
+                  </span>
+                ))
+              : "None"}
+          </dd>
         </div>
         <div className="rounded-xl bg-slate-50 px-3 py-2">
           <dt className="text-[11px] text-slate-600">Win Rate</dt>

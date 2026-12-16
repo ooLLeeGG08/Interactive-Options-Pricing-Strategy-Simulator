@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from data_loader import DEFAULT_TICKER, QUICK_PICKS, exchange_for, get_market_snapshot, normalize_ticker, search_symbols
 from scenario import DEFAULT_SEED, IV_SHIFT_MAX, IV_SHIFT_MIN, PRESETS, TIMEFRAMES, ScenarioInputs, run_scenario
-from strategies import OUTLOOKS
+from strategies import OUTLOOKS, SIMPLE_OUTLOOKS
 
 app = FastAPI(title="What-If Trade Lab API", version="2.0.0")
 DIST = Path(__file__).resolve().parent / "web" / "dist"
@@ -40,6 +40,7 @@ class SimulateRequest(BaseModel):
     iv_shift: int = Field(0, ge=IV_SHIFT_MIN, le=IV_SHIFT_MAX)
     seed: int = Field(DEFAULT_SEED, ge=0, le=2**32 - 1)
     legs: list[LegIn] | None = Field(None, min_length=1, max_length=4)
+    mode: Literal["spreads", "simple"] = "spreads"
 
 
 @app.get("/api/health")
@@ -54,7 +55,10 @@ def meta() -> dict[str, Any]:
         "default_ticker": DEFAULT_TICKER,
         "default_seed": DEFAULT_SEED,
         "outlooks": [
-            {"name": o.name, "strategy": o.strategy_name, "tagline": o.tagline, "explanation": o.explanation}
+            {
+                "name": o.name, "strategy": o.strategy_name, "tagline": o.tagline, "explanation": o.explanation,
+                "simple_strategy": SIMPLE_OUTLOOKS[o.name].strategy_name if o.name in SIMPLE_OUTLOOKS else None,
+            }
             for o in OUTLOOKS.values()
         ],
         "timeframes": TIMEFRAMES,
@@ -105,6 +109,7 @@ def simulate(req: SimulateRequest) -> dict[str, Any]:
             spot=req.spot, vol_pct=req.vol_pct, rate_pct=req.rate_pct, outlook=req.outlook,
             timeframe=req.timeframe, target=req.target, days_passed=req.days_passed,
             iv_shift=req.iv_shift, seed=req.seed,
+            mode=req.mode,
             legs=None if req.legs is None else [(l.type, l.position, l.strike, l.quantity) for l in req.legs],
         )
         return run_scenario(inputs)
