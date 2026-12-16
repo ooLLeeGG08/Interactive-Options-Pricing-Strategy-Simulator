@@ -19,6 +19,7 @@ import type { PresetResult, Quote, SavedScenario, SimResult } from "../api";
 import { moodLabel, money, pct, SHORT_OUTLOOK, usd } from "../format";
 import { Sparkline } from "./charts";
 import { Card, CardTitle } from "./ui";
+import { describeGreek, formatGreek, GREEK_KINDS } from "../greeks";
 
 export const OUTLOOK_ICON: Record<string, { icon: LucideIcon; tint: string }> = {
   "Steady Rise": { icon: TrendingUp, tint: "bg-emerald-100 text-emerald-600" },
@@ -259,28 +260,12 @@ interface ProProps {
 
 export function ProTab({ data, quote, rate, onMarket, onRefresh }: ProProps) {
   const g = data.greeks;
-  const greekCards = [
-    {
-      name: "Delta",
-      value: g.delta.toFixed(1),
-      text: `Acts like owning ${Math.abs(g.delta) < 10 ? g.delta.toFixed(1) : Math.round(g.delta)} shares: a $1 rise ${g.delta >= 0 ? "adds" : "costs"} about ${usd(Math.abs(g.delta))}.`,
-    },
-    {
-      name: "Theta",
-      value: `${usd(g.theta, { signed: true })}/day`,
-      text: `Each day that passes ${g.theta >= 0 ? "adds" : "takes"} about ${usd(Math.abs(g.theta))}, all else equal.`,
-    },
-    {
-      name: "Vega",
-      value: `${usd(g.vega, { signed: true })}`,
-      text: `If hype (implied volatility) rises 1 point, the trade ${g.vega >= 0 ? "gains" : "loses"} about ${usd(Math.abs(g.vega))}.`,
-    },
-    {
-      name: "Gamma",
-      value: g.gamma.toFixed(2),
-      text: `Each $1 move up changes your share-equivalent exposure by ${g.gamma >= 0 ? "+" : ""}${g.gamma.toFixed(2)}.`,
-    },
-  ];
+  const atExpiry = data.whatif.days_left <= 0;
+  const greekCards = GREEK_KINDS.map((k) => ({
+    name: k[0].toUpperCase() + k.slice(1),
+    value: formatGreek(k, g[k]),
+    text: describeGreek(k, g[k], atExpiry),
+  }));
   return (
     <div className="space-y-4">
       <MarketInputs quote={quote} spot={data.inputs.spot} vol={data.inputs.vol_pct} rate={rate} onMarket={onMarket} onRefresh={onRefresh} />

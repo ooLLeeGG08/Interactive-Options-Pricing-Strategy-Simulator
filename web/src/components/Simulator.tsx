@@ -2,6 +2,7 @@ import { ChartArea, ChartCandlestick, ChevronRight, Minus, Plus } from "lucide-r
 import { useState } from "react";
 import type { Meta, PresetResult, SimResult } from "../api";
 import { moodLabel, money, pct, SHORT_OUTLOOK, usd } from "../format";
+import { describeGreek, formatGreek, GREEK_KINDS, greekUnit } from "../greeks";
 import { stepStrike, strikeGroups, type LegSpec, type Mode } from "../strategy";
 import { ForecastChart, WinGauge } from "./charts";
 import { Card, CardTitle, InfoTip, ModeToggle, Slider, UnderlineTabs } from "./ui";
@@ -130,12 +131,8 @@ export function RewardCard({ data, legs, onLegs, wide = false }: { data: SimResu
 
 function ProGreeksToggle({ data, onOpenPro }: { data: SimResult; onOpenPro?: () => void }) {
   const [open, setOpen] = useState(false);
-  const g = data.greeks;
-  const items = [
-    { label: "Net Delta", value: g.delta.toFixed(1), hint: `≈ ${Math.abs(g.delta) < 10 ? g.delta.toFixed(1) : Math.round(g.delta)} shares` },
-    { label: "Daily Theta", value: usd(g.theta, { signed: true }), hint: "per day" },
-    { label: "1% Vega", value: usd(g.vega, { signed: true }), hint: "per IV point" },
-  ];
+  const w = data.whatif;
+  const atExpiry = w.days_left <= 0;
   return (
     <div className="mt-3 border-t border-slate-100 pt-2">
       <button
@@ -150,12 +147,19 @@ function ProGreeksToggle({ data, onOpenPro }: { data: SimResult; onOpenPro?: () 
       </button>
       {open && (
         <div id="pro-greeks" className="pb-1">
-          <dl className="grid grid-cols-3 gap-2">
-            {items.map((i) => (
-              <div key={i.label} className="min-w-0 rounded-xl bg-slate-50 px-2.5 py-2">
-                <dt className="truncate text-[11px] text-slate-600">{i.label}</dt>
-                <dd className="num truncate text-sm font-bold text-ink">{i.value}</dd>
-                <dd className="truncate text-[10px] text-slate-500">{i.hint}</dd>
+          {/* Net position Greeks at the sliders' what-if: target price, days passed, volatility. */}
+          <p className="num mb-2 text-[11px] text-slate-500">
+            Whole position at {usd(w.price)} · {atExpiry ? "expiration" : `${w.days_left} day${w.days_left === 1 ? "" : "s"} left`} · {w.vol_pct.toFixed(0)}% vol
+          </p>
+          <dl className="grid grid-cols-2 gap-2">
+            {GREEK_KINDS.map((k) => (
+              <div key={k} className="min-w-0 rounded-xl bg-slate-50 px-2.5 py-2">
+                <dt className="flex items-baseline justify-between gap-1 text-[11px] text-slate-600">
+                  <span className="font-semibold capitalize text-slate-700">{k}</span>
+                  <span className="truncate">{greekUnit(k)}</span>
+                </dt>
+                <dd className="num text-sm font-bold text-ink">{formatGreek(k, data.greeks[k])}</dd>
+                <dd className="mt-0.5 text-[11px] leading-snug text-slate-600">{describeGreek(k, data.greeks[k], atExpiry)}</dd>
               </div>
             ))}
           </dl>
@@ -189,6 +193,8 @@ interface ControlsProps {
   wrapPresets?: boolean;
   className?: string;
   children?: React.ReactNode;
+  /** Pinned below the scrolling content (desktop Reset / Simulate Trade). */
+  footer?: React.ReactNode;
   /** Opens the full Pro view (contracts, inputs, formulas). */
   onOpenPro?: () => void;
   /** Desktop panel: tighter spacing and smaller preset chips. */
@@ -202,6 +208,7 @@ export function ControlCard(p: ControlsProps) {
   const expiry = p.timeframes[p.timeframe];
   return (
     <Card className={p.className}>
+      <div className={p.footer ? "-mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4" : undefined}>
       <CardTitle>What-If Controls</CardTitle>
       <UnderlineTabs
         label="Time until the options expire"
@@ -263,6 +270,8 @@ export function ControlCard(p: ControlsProps) {
       </div>
       <ProGreeksToggle data={p.data} onOpenPro={p.onOpenPro} />
       {p.children}
+      </div>
+      {p.footer}
     </Card>
   );
 }

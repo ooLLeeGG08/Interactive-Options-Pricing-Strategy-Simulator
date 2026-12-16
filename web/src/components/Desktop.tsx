@@ -214,10 +214,10 @@ function SimulatorGrid(p: GridProps) {
           onAllScenarios={p.onOpenScenarios}
           wrapPresets
           compact
-          className="flex h-full min-h-0 flex-col overflow-y-auto p-4"
+          className="flex h-full min-h-0 flex-col p-4"
           onOpenPro={() => p.goTab("pro")}
-        >
-          <div className="mt-auto flex shrink-0 gap-2.5 pt-3">
+          footer={
+          <div className="flex shrink-0 gap-2.5 border-t border-slate-100 pt-3">
             <button
               type="button"
               onClick={p.onReset}
@@ -233,7 +233,8 @@ function SimulatorGrid(p: GridProps) {
               Simulate Trade
             </button>
           </div>
-        </ControlCard>
+          }
+        />
       </aside>
     </div>
   );
