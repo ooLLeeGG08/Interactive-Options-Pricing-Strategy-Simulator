@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./__fixtures__/templates.json";
-import { legsLabel, roundStrike, strikeIncrement, templateLegs } from "./strategy";
+import { keepsOrder, legsLabel, maxStrike, roundStrike, stepStrike, strikeGroups, strikeIncrement, strikeStep, templateLegs, type LegSpec } from "./strategy";
 
 describe("templateLegs", () => {
   // The same fixture is checked against strategies.strategy_strikes in tests/test_strategy_fixture.py,
@@ -39,5 +39,78 @@ describe("legsLabel", () => {
     expect(legsLabel(templateLegs("Big Move Either Way", 100))).toBe("Buy $100C + $100P");
     expect(legsLabel(templateLegs("Stay in a Calm Range", 100))).toBe("$90/$95P · $105/$110C");
     expect(legsLabel([{ type: "call", position: 1, strike: 100, quantity: 1 }])).toBe("Buy $100C");
+  });
+});
+
+describe("strike steppers", () => {
+  const OUTLOOKS = ["Steady Rise", "Big Move Either Way", "Stay in a Calm Range", "Crash Protection"];
+  const single = (type: "call" | "put"): LegSpec[] => [{ type, position: 1, strike: 100, quantity: 1 }];
+
+  it("scales the step with the stock price", () => {
+    expect([4, 9.99, 10, 49, 50, 199, 200, 3000].map(strikeStep)).toEqual([0.5, 0.5, 1, 1, 5, 5, 10, 10]);
+  });
+
+  it("groups shared strikes (straddle) and orders the condor", () => {
+    expect(strikeGroups(templateLegs("Big Move Either Way", 100))).toEqual([{ strike: 100, legs: [0, 1] }]);
+    expect(strikeGroups(templateLegs("Stay in a Calm Range", 100)).map((g) => g.strike)).toEqual([90, 95, 105, 110]);
+    expect(strikeGroups(templateLegs("Crash Protection", 100)).map((g) => g.legs)).toEqual([[1], [0]]);
+  });
+
+  it("moves each strike independently", () => {
+    const bearPut = templateLegs("Crash Protection", 100); // long 100P, short 92P
+    const lowered = stepStrike(bearPut, 0, -1, 100)!;
+    expect(lowered.map((l) => l.strike)).toEqual([100, 87]);
+    expect(stepStrike(lowered, 1, 1, 100)!.map((l) => l.strike)).toEqual([105, 87]);
+  });
+
+  it("bull call: clamps one grid step below the short strike, then disables", () => {
+    const legs: LegSpec[] = [
+      { type: "call", position: 1, strike: 100, quantity: 1 },
+      { type: "call", position: -1, strike: 103, quantity: 1 },
+    ];
+    const up = stepStrike(legs, 0, 1, 100)!;
+    expect(up.map((l) => l.strike)).toEqual([102, 103]);
+    expect(stepStrike(up, 0, 1, 100)).toBeNull();
+    expect(stepStrike(up, 1, -1, 100)).toBeNull();
+  });
+
+  it("iron condor: inner strikes can close in but never touch", () => {
+    let legs = templateLegs("Stay in a Calm Range", 100);
+    for (let k = 0; k < 10; k++) legs = stepStrike(legs, 1, 1, 100) ?? legs; // short put up
+    for (let k = 0; k < 10; k++) legs = stepStrike(legs, 2, -1, 100) ?? legs; // short call down
+    expect(legs.map((l) => l.strike)).toEqual([90, 104, 105, 110]); // short put stops at $104, short call cannot move down
+    expect(keepsOrder(legs, templateLegs("Stay in a Calm Range", 100))).toBe(true);
+  });
+
+  it("single leg: one stepper, limited only by the price bounds", () => {
+    let legs = single("call");
+    expect(strikeGroups(legs)).toHaveLength(1);
+    for (let k = 0; k < 100; k++) legs = stepStrike(legs, 0, -1, 100) ?? legs;
+    expect(legs[0].strike).toBe(1);
+    expect(stepStrike(legs, 0, -1, 100)).toBeNull();
+    for (let k = 0; k < 100; k++) legs = stepStrike(legs, 0, 1, 100) ?? legs;
+    expect(legs[0].strike).toBe(maxStrike(100));
+    expect(stepStrike(legs, 0, 1, 100)).toBeNull();
+  });
+
+  it("an invalid group index is a no-op", () => {
+    expect(stepStrike(single("put"), 3, 1, 100)).toBeNull();
+  });
+
+  it("no sequence of clicks breaks the order (randomised, every structure, several prices)", () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (const spot of [3.37, 23, 100, 323.67, 1234.5]) {
+      for (const reference of [...OUTLOOKS.map((o) => templateLegs(o, spot)), single("call"), single("put")]) {
+        let legs = reference;
+        const n = strikeGroups(reference).length;
+        for (let k = 0; k < 400; k++) {
+          const next = stepStrike(legs, Math.floor(rand() * n), rand() < 0.5 ? -1 : 1, spot);
+          if (next) legs = next;
+          expect(keepsOrder(legs, reference)).toBe(true);
+          expect(strikeGroups(legs)).toHaveLength(n);
+        }
+      }
+    }
   });
 });

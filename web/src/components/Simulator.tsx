@@ -1,8 +1,8 @@
-import { ChartArea, ChartCandlestick, ChevronRight } from "lucide-react";
+import { ChartArea, ChartCandlestick, ChevronRight, Minus, Plus } from "lucide-react";
 import { useState } from "react";
 import type { Meta, PresetResult, SimResult } from "../api";
 import { moodLabel, money, pct, SHORT_OUTLOOK, usd } from "../format";
-import { legsLabel, type LegSpec } from "../strategy";
+import { stepStrike, strikeGroups, type LegSpec } from "../strategy";
 import { ForecastChart, WinGauge } from "./charts";
 import { Card, CardTitle, InfoTip, Slider, UnderlineTabs } from "./ui";
 
@@ -30,8 +30,55 @@ export function OutlookPills({ outlooks, value, onChange }: { outlooks: Meta["ou
   );
 }
 
+const strikeFmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+/**
+ * The strike chip with a quiet −/+ pair around each strike ("Buy − $100C + / Sell − $105C +").
+ * Legs that share a strike (a straddle) move together. Buttons disable at the ordering limit.
+ */
+function StrikeSteppers({ legs, spot, onLegs }: { legs: LegSpec[]; spot: number; onLegs: (legs: LegSpec[]) => void }) {
+  const groups = strikeGroups(legs);
+  // Read left to right like the old chip: buys before sells for spreads; strike order for the condor.
+  const shown = groups.length === 4 ? groups.map((_, g) => g) : groups.map((_, g) => g).sort((a, b) => legs[groups[b].legs[0]].position - legs[groups[a].legs[0]].position);
+  const btn =
+    "grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-500 transition-[color,background-color] duration-200 hover:bg-white hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent";
+  return (
+    <span className="flex flex-wrap items-center gap-1" role="group" aria-label="Strikes">
+      {shown.map((g, n) => {
+        const group = groups[g];
+        const members = group.legs.map((i) => legs[i]);
+        const action = members.every((l) => l.position > 0) ? "Buy" : members.every((l) => l.position < 0) ? "Sell" : "";
+        const types = [...new Set(members.map((l) => (l.type === "call" ? "C" : "P")))].join("+");
+        const name = `${action ? `${action.toLowerCase()} ` : ""}${members.map((l) => l.type).join(" and ")} strike`;
+        const down = stepStrike(legs, g, -1, spot);
+        const up = stepStrike(legs, g, 1, spot);
+        return (
+          <span key={group.legs.join("-")} className="flex items-center">
+            {n > 0 && groups.length < 4 && <span aria-hidden="true" className="px-0.5 text-[12px] text-slate-400">/</span>}
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 py-0.5 pl-0.5 pr-0.5 font-mono text-[12px] font-medium tracking-tight text-slate-700" translate="no">
+              <button type="button" className={btn} disabled={!down} onClick={() => down && onLegs(down)} aria-label={`Lower ${name}, now ${strikeFmt.format(group.strike)}`}>
+                <Minus size={12} aria-hidden="true" />
+              </button>
+              <span className="num whitespace-nowrap px-0.5">
+                {groups.length < 4 && action && <span className={action === "Buy" ? "text-emerald-700" : "text-red-600"}>{action} </span>}
+                <span className={groups.length === 4 && action ? (action === "Buy" ? "text-emerald-700" : "text-red-600") : undefined}>
+                  {strikeFmt.format(group.strike)}
+                  {types}
+                </span>
+              </span>
+              <button type="button" className={btn} disabled={!up} onClick={() => up && onLegs(up)} aria-label={`Raise ${name}, now ${strikeFmt.format(group.strike)}`}>
+                <Plus size={12} aria-hidden="true" />
+              </button>
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 /** Calm summary: strategy title with an info tip, three plain numbers and the win-rate gauge. */
-export function RewardCard({ data, legs, wide = false }: { data: SimResult; legs: LegSpec[]; wide?: boolean }) {
+export function RewardCard({ data, legs, onLegs, wide = false }: { data: SimResult; legs: LegSpec[]; onLegs: (legs: LegSpec[]) => void; wide?: boolean }) {
   const a = data.analysis;
   const debit = a.entry_cost >= 0;
   const stats = [
@@ -46,11 +93,7 @@ export function RewardCard({ data, legs, wide = false }: { data: SimResult; legs
         <InfoTip label={`What is a ${data.strategy.name}?`}>
           {data.strategy.explanation} Win rate is the share of {data.forecast.n_paths.toLocaleString("en-US")} simulated futures that end in profit at expiration.
         </InfoTip>
-        {legs.length > 0 && (
-          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-medium tracking-tight text-slate-700" translate="no">
-            {legsLabel(legs)}
-          </span>
-        )}
+        {legs.length > 0 && <StrikeSteppers legs={legs} spot={data.inputs.spot} onLegs={onLegs} />}
       </div>
       <div className={`flex items-center justify-between ${wide ? "mt-3 gap-4 xl:gap-8" : "mt-4 gap-4"}`}>
         <dl className={`num grid min-w-0 flex-1 ${wide ? "grid-cols-1 gap-2 xl:grid-cols-3 xl:gap-6" : "grid-cols-1 gap-3"}`}>

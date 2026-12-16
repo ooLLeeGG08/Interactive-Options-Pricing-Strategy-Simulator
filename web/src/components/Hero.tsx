@@ -146,19 +146,27 @@ function Legend({ day }: { day: number }) {
 
 export function HeroStats({ data }: { data: SimResult | null }) {
   const a = data?.analysis;
-  const be = a ? (a.breakevens.length ? a.breakevens.map((b) => usd(b, { decimals: b >= 100 ? 0 : 2 })).join(" / ") : "None") : "—";
+  // Always cents: strikes move in small steps, so whole-dollar rounding would hide real changes.
+  const be = a ? (a.breakevens.length ? a.breakevens.map((b) => usd(b)) : ["None"]) : ["—"];
   const risk = a ? (a.max_loss === "Unlimited" ? "Unlimited" : usd(a.max_loss, { decimals: 0 })) : "—";
+  // Two break-evens (straddle, condor) stack, so neither is truncated on narrow screens.
   const mood = data ? moodLabel(data.inputs.iv_shift) : "—";
   const stats = [
     { label: "Break-Even", value: be, dot: "bg-teal" },
-    { label: "Max Risk", value: risk, dot: "bg-red-400" },
-    { label: data ? `IV Mood ${Math.round(data.whatif.vol_pct)}%` : "IV Mood", value: mood, dot: "bg-cyan" },
+    { label: "Max Risk", value: [risk], dot: "bg-red-400" },
+    { label: data ? `IV Mood ${Math.round(data.whatif.vol_pct)}%` : "IV Mood", value: [mood], dot: "bg-cyan" },
   ];
   return (
     <dl className="mt-4 grid grid-cols-3">
       {stats.map((s, i) => (
-        <div key={s.label} className={`min-w-0 px-3 ${i ? "border-l border-white/15" : "pl-0"}`}>
-          <dd className="num truncate text-[clamp(13px,3.9vw,15px)] font-semibold">{s.value}</dd>
+        <div key={s.label} className={`flex min-w-0 flex-col justify-end px-3 ${i ? "border-l border-white/15" : "pl-0"}`}>
+          <dd className="num text-[clamp(13px,3.9vw,15px)] font-semibold leading-snug">
+            {s.value.map((v) => (
+              <span key={v} className="block truncate">
+                {v}
+              </span>
+            ))}
+          </dd>
           <dt className="mt-0.5 flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-slate-400">
             <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
             {s.label}

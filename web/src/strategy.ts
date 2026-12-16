@@ -110,3 +110,82 @@ export function isLegs(x: unknown): x is LegSpec[] {
     )
   );
 }
+
+/* ------------------------------------------------------------------ strike steppers */
+
+/** Strikes shared by one or more legs (e.g. a straddle's call and put), lowest first. */
+export interface StrikeGroup {
+  strike: number;
+  /** Indices into the legs array. */
+  legs: number[];
+}
+
+const SAME = 1e-6;
+
+/**
+ * Group legs by strike, ascending. Ordering is enforced on these groups: they must stay
+ * strictly ascending, so every leg keeps its place relative to every other leg. That one rule
+ * covers any structure: a long call (1 group), spreads (2), a straddle (1 shared strike)
+ * and an iron condor (put-long < put-short < call-short < call-long).
+ */
+export function strikeGroups(legs: LegSpec[]): StrikeGroup[] {
+  const order = legs.map((_, i) => i).sort((a, b) => legs[a].strike - legs[b].strike);
+  const groups: StrikeGroup[] = [];
+  for (const i of order) {
+    const last = groups[groups.length - 1];
+    if (last && Math.abs(legs[i].strike - last.strike) < SAME) last.legs.push(i);
+    else groups.push({ strike: legs[i].strike, legs: [i] });
+  }
+  return groups;
+}
+
+/** Stepper step size, scaled to the stock price. Always a multiple of the strike grid. */
+export function strikeStep(spot: number): number {
+  if (!Number.isFinite(spot) || spot <= 0) throw new Error("spot must be a positive finite number");
+  if (spot < 10) return 0.5;
+  if (spot < 50) return 1;
+  if (spot < 200) return 5;
+  return 10;
+}
+
+/** Highest strike a stepper may reach: twice the stock price, on the grid. */
+export const maxStrike = (spot: number) => roundStrike(2 * spot, strikeIncrement(spot));
+
+/** Inclusive range group `g` may move in: one grid step clear of its neighbours, within [one increment, maxStrike]. */
+export function strikeBounds(groups: StrikeGroup[], g: number, spot: number): { lo: number; hi: number } {
+  const inc = strikeIncrement(spot);
+  const lo = g > 0 ? groups[g - 1].strike + inc : inc;
+  const hi = g < groups.length - 1 ? groups[g + 1].strike - inc : maxStrike(spot);
+  return { lo: round2(lo), hi: round2(hi) };
+}
+
+/**
+ * Move strike group `g` one step up (`dir` = 1) or down (-1).
+ * The result is snapped to the strike grid and clamped so it never touches or crosses a
+ * neighbouring strike. Returns `null` when the strike cannot move (the button is disabled).
+ */
+export function stepStrike(legs: LegSpec[], g: number, dir: 1 | -1, spot: number): LegSpec[] | null {
+  const groups = strikeGroups(legs);
+  const group = groups[g];
+  if (!group) return null;
+  const { lo, hi } = strikeBounds(groups, g, spot);
+  if (lo > hi) return null;
+  const inc = strikeIncrement(spot);
+  const wanted = roundStrike(group.strike + dir * strikeStep(spot), inc);
+  const next = round2(Math.min(Math.max(wanted, lo), hi));
+  if (dir > 0 ? next <= group.strike + SAME : next >= group.strike - SAME) return null;
+  return legs.map((l, i) => (group.legs.includes(i) ? { ...l, strike: next } : l));
+}
+
+/** True when strikes are positive and every pair of legs keeps the order of `reference`. */
+export function keepsOrder(legs: LegSpec[], reference: LegSpec[]): boolean {
+  if (legs.length !== reference.length) return false;
+  const sign = (x: number) => (Math.abs(x) < SAME ? 0 : Math.sign(x));
+  for (let i = 0; i < legs.length; i++) {
+    if (!(legs[i].strike > 0)) return false;
+    for (let j = i + 1; j < legs.length; j++) {
+      if (sign(legs[i].strike - legs[j].strike) !== sign(reference[i].strike - reference[j].strike)) return false;
+    }
+  }
+  return true;
+}

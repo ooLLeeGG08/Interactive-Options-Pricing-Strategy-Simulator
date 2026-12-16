@@ -406,6 +406,7 @@ export default function App() {
           onSearch={onSearch}
           onOutlook={chooseOutlook}
           legs={legs}
+          onLegs={setLegs}
           onTimeframe={onTimeframe}
           onTarget={setTarget}
           onDays={setDays}
@@ -466,7 +467,7 @@ export default function App() {
         ) : tab === "sim" ? (
           <div className="space-y-4">
             <OutlookPills outlooks={meta.outlooks} value={outlook} onChange={chooseOutlook} />
-            <RewardCard data={data} legs={legs} />
+            <RewardCard data={data} legs={legs} onLegs={setLegs} />
             <ControlCard
               data={data}
               timeframes={meta.timeframes}

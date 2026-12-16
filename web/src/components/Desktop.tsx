@@ -40,6 +40,7 @@ export interface DesktopProps {
   onOutlook: (o: string) => void;
   /** The current strategy's legs (strike chip and the selected tile's label). */
   legs: LegSpec[];
+  onLegs: (legs: LegSpec[]) => void;
   onTimeframe: (t: string) => void;
   onTarget: (v: number) => void;
   onDays: (v: number) => void;
@@ -190,7 +191,7 @@ function SimulatorGrid(p: GridProps) {
 
       <section className="col-span-5 flex h-full min-h-0 flex-col gap-3 xl:col-span-6" aria-label="Chart and analytics">
         <ChartCard {...p} />
-        <RewardCard data={p.data} legs={p.legs} wide />
+        <RewardCard data={p.data} legs={p.legs} onLegs={p.onLegs} wide />
       </section>
 
       <aside className="col-span-4 h-full min-h-0 xl:col-span-3" aria-label="What-if controls">
