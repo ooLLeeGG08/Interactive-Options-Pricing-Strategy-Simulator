@@ -8,7 +8,8 @@ import { ProTab, ScenariosTab, WatchlistTab } from "./components/Tabs";
 import { BottomNav, type NavItem } from "./components/ui";
 import { DesktopApp } from "./components/Desktop";
 import { useMediaQuery } from "./useMediaQuery";
-import { isLegs, templateLegs, type LegSpec, type Mode } from "./strategy";
+import { isLegs, scaleStrikes, templateLegs, type LegSpec, type Mode } from "./strategy";
+import { usd } from "./format";
 
 type Tab = "sim" | "watch" | "scen" | "pro";
 
@@ -32,6 +33,8 @@ const TITLES: Record<Tab, string> = {
 };
 
 const DEFAULT_RATE = 4.5;
+/** Learners start from a round number; the live quote is an opt-in. */
+const DEFAULT_CUSTOM_PRICE = 100;
 const TABS: Tab[] = ["sim", "watch", "scen", "pro"];
 const slug = (outlook: string) => outlook.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
 
@@ -92,6 +95,10 @@ export default function App() {
   const [legs, setLegs] = useState<LegSpec[]>([]);
   /** Simple (one option) vs Spreads for the outlooks that have a one-leg version. */
   const [mode, setMode] = useState<Mode>(INITIAL.mode);
+  /** "custom": the user's own start price (default $100). "live": the selected ticker's quoted price. */
+  const [priceSource, setPriceSource] = useState<"custom" | "live">("custom");
+  /** Custom price and strikes to restore when the user switches back from live price. */
+  const [customMemo, setCustomMemo] = useState<{ spot: number; legs: LegSpec[]; outlook: string; mode: Mode } | null>(null);
   const [timeframe, setTimeframe] = useState("1M");
   const [target, setTarget] = useState(0);
   const [days, setDays] = useState(0);
@@ -111,11 +118,12 @@ export default function App() {
   const [added, setAdded] = useState<string[]>(loadWatch);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
 
-  const applyQuote = useCallback((q: Quote, forOutlook: string, forMode: Mode, rate = DEFAULT_RATE) => {
+  /** First load: the ticker's volatility with the default custom start price. */
+  const startQuote = useCallback((q: Quote, forOutlook: string, forMode: Mode) => {
     setQuote(q);
-    setMarket({ spot: q.price, vol: q.vol_pct, rate });
-    setLegs(templateLegs(forOutlook, q.price, forMode));
-    setTarget(q.price);
+    setMarket({ spot: DEFAULT_CUSTOM_PRICE, vol: q.vol_pct, rate: DEFAULT_RATE });
+    setLegs(templateLegs(forOutlook, DEFAULT_CUSTOM_PRICE, forMode));
+    setTarget(DEFAULT_CUSTOM_PRICE);
     setDays(0);
     setIv(0);
   }, []);
@@ -136,11 +144,11 @@ export default function App() {
       } catch {
         q = await fetchQuote(m.default_ticker);
       }
-      applyQuote(q, first, INITIAL.mode);
+      startQuote(q, first, INITIAL.mode);
     } catch {
       setFatal("Can’t reach the simulator service. Start it with “uvicorn api:app” and try again.");
     }
-  }, [applyQuote]);
+  }, [startQuote]);
 
   useEffect(() => {
     void boot();
@@ -238,18 +246,67 @@ export default function App() {
     setTicketOpen(true);
   };
 
-  /** New market inputs (Pro tab or the inline price editor). A new price re-centres the what-if. */
+  /** Move the simulator to a new start price: strikes scale with it and the what-if re-centres. */
+  const rebase = (m: { spot: number; vol: number; rate: number }) => {
+    if (!market) return;
+    const from = market.spot;
+    if (m.spot !== from) setLegs((l) => scaleStrikes(l, from, m.spot));
+    setMarket(m);
+    setTarget(m.spot);
+    setDays(0);
+    setIv(0);
+  };
+
+  /** New market inputs (Pro tab or the inline price editor). Typing a price makes it the custom price. */
   const updateMarket = (m: { spot: number; vol: number; rate: number }) => {
     if (market && m.spot !== market.spot) {
-      setLegs(templateLegs(outlook, m.spot, mode));
-      setTarget(m.spot);
-      setDays(0);
-      setIv(0);
+      setPriceSource("custom");
+      setCustomMemo(null);
+      rebase(m);
+    } else {
+      setMarket(m);
     }
-    setMarket(m);
   };
 
   const onPrice = (spot: number) => market && updateMarket({ ...market, spot });
+
+  /** A ticker was picked. Live price follows it; a custom price stays (only the volatility changes). */
+  const selectQuote = (q: Quote) => {
+    setQuote(q);
+    if (!market) return;
+    if (priceSource === "live") {
+      rebase({ spot: q.price, vol: q.vol_pct, rate: market.rate });
+    } else {
+      setMarket({ ...market, vol: q.vol_pct });
+      setTarget(market.spot);
+      setDays(0);
+      setIv(0);
+    }
+  };
+
+  const goLive = () => {
+    if (!quote || !market) return;
+    setCustomMemo({ spot: market.spot, legs, outlook, mode });
+    setPriceSource("live");
+    rebase({ ...market, spot: quote.price });
+  };
+
+  /** Back to custom: the remembered price, and its strikes when the strategy is unchanged. */
+  const goCustom = () => {
+    if (!market) return;
+    const memo = customMemo;
+    const spot = memo?.spot ?? DEFAULT_CUSTOM_PRICE;
+    setPriceSource("custom");
+    if (memo && memo.outlook === outlook && memo.mode === mode) {
+      setLegs(memo.legs);
+      setMarket({ ...market, spot });
+      setTarget(spot);
+      setDays(0);
+      setIv(0);
+    } else {
+      rebase({ ...market, spot });
+    }
+  };
 
   const saveScenario = () => {
     if (!data || !quote || !market) return;
@@ -286,6 +343,8 @@ export default function App() {
       const q = quote?.ticker === sc.ticker ? quote : await fetchQuote(sc.ticker);
       setQuote(q);
       setMarket({ spot: sc.spot, vol: sc.vol, rate: sc.rate });
+      setPriceSource("custom");
+      setCustomMemo(null);
       setOutlook(sc.outlook);
       const scMode: Mode = sc.mode === "simple" ? "simple" : "spreads";
       setMode(scMode);
@@ -307,7 +366,7 @@ export default function App() {
 
   const onSearch = async (ticker: string) => {
     const q = await fetchQuote(ticker);
-    applyQuote(q, outlook, mode, market?.rate ?? DEFAULT_RATE);
+    selectQuote(q);
     // Any stock you look up joins your watchlist (newest first), unless it's a default.
     if (!defaultTickers.includes(q.ticker)) {
       setAdded((prev) => [q.ticker, ...prev.filter((t) => t !== q.ticker)].slice(0, MAX_WATCH));
@@ -338,7 +397,21 @@ export default function App() {
   }
 
   const ready = data && meta && quote && market;
-  const status: PriceStatus | null = !quote || !market ? null : Math.abs(market.spot - quote.price) > 1e-9 ? "custom" : quote.is_live ? "live" : "demo";
+  const status: PriceStatus | null = !quote || !market ? null : priceSource === "custom" ? "custom" : quote.is_live ? "live" : "demo";
+  const priceSwitch =
+    quote && market
+      ? priceSource === "custom"
+        ? {
+            label: `Use ${quote.is_live ? "live" : "demo"} price (${usd(quote.price)})`,
+            title: `Start the simulator at ${quote.ticker}’s ${quote.is_live ? "latest" : "sample"} price; strikes scale with it.`,
+            onClick: goLive,
+          }
+        : {
+            label: `Back to custom (${usd(customMemo?.spot ?? DEFAULT_CUSTOM_PRICE)})`,
+            title: "Return to your own round-number start price and strikes.",
+            onClick: goCustom,
+          }
+      : null;
   const scenariosFor = (after: () => void) =>
     data ? (
       <ScenariosTab
@@ -383,7 +456,7 @@ export default function App() {
       quote={quote}
       rate={market.rate}
       onMarket={updateMarket}
-      onRefresh={async () => applyQuote(await fetchQuote(quote.ticker, true), outlook, mode, market.rate)}
+      onRefresh={async () => selectQuote(await fetchQuote(quote.ticker, true))}
     />
   ) : null;
 
@@ -432,6 +505,7 @@ export default function App() {
           onChartMode={() => setChartMode((m) => (m === "area" ? "bars" : "area"))}
           status={status}
           onPrice={onPrice}
+          priceSwitch={priceSwitch}
           scenariosPanel={scenariosFor}
           watchlist={watchlist}
           onRemoveTicker={removeTicker}
@@ -458,6 +532,7 @@ export default function App() {
         searchRef={searchRef}
         status={status}
         onPrice={onPrice}
+        priceSwitch={priceSwitch}
       />
 
       <main

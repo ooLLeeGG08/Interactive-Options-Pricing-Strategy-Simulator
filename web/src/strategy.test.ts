@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./__fixtures__/templates.json";
-import { keepsOrder, legsLabel, maxStrike, roundStrike, stepStrike, strikeGroups, strikeIncrement, strikeStep, templateLegs, type LegSpec, type Mode } from "./strategy";
+import { keepsOrder, scaleStrikes, legsLabel, maxStrike, roundStrike, stepStrike, strikeGroups, strikeIncrement, strikeStep, templateLegs, type LegSpec, type Mode } from "./strategy";
 
 describe("templateLegs", () => {
   // The same fixture is checked against strategies.strategy_strikes in tests/test_strategy_fixture.py,
@@ -122,5 +122,50 @@ describe("strike steppers", () => {
         }
       }
     }
+  });
+});
+
+describe("scaleStrikes", () => {
+  const bull = templateLegs("Steady Rise", 100); // 100 / 105
+
+  it("scales by newPrice / oldPrice and rounds to the new grid", () => {
+    expect(scaleStrikes(bull, 100, 332.67).map((l) => l.strike)).toEqual([335, 350]); // $5 grid above $250
+    expect(scaleStrikes(templateLegs("Stay in a Calm Range", 100), 100, 3.37).map((l) => l.strike)).toEqual([3, 3.2, 3.5, 3.7]);
+    expect(scaleStrikes([{ type: "put", position: 1, strike: 100, quantity: 1 }], 100, 118.86)[0].strike).toBe(119);
+  });
+
+  it("is a no-op at the same price and round-trips cleanly", () => {
+    expect(scaleStrikes(bull, 100, 100)).toEqual(bull);
+    expect(scaleStrikes(scaleStrikes(bull, 100, 200), 200, 100)).toEqual(bull);
+  });
+
+  it("nudges strikes apart when rounding would collapse them", () => {
+    const tight: LegSpec[] = [
+      { type: "call", position: 1, strike: 100, quantity: 1 },
+      { type: "call", position: -1, strike: 101, quantity: 1 },
+    ];
+    // 100 -> 250 and 101 -> 252.5, which rounds back to 250 on the $5 grid.
+    expect(scaleStrikes(tight, 100, 250).map((l) => l.strike)).toEqual([250, 255]);
+  });
+
+  it("keeps the straddle's shared strike shared", () => {
+    const s = scaleStrikes(templateLegs("Big Move Either Way", 100), 100, 323.99);
+    expect(s[0].strike).toBe(s[1].strike);
+  });
+
+  it("preserves every structure's order across many prices", () => {
+    for (const o of ["Steady Rise", "Big Move Either Way", "Stay in a Calm Range", "Crash Protection"]) {
+      const reference = templateLegs(o, 100);
+      for (const p of [0.6, 1.2, 3.37, 9.99, 24.9, 25, 49, 118.86, 249.5, 250, 323.67, 999, 1000, 5400]) {
+        const scaled = scaleStrikes(reference, 100, p);
+        expect(keepsOrder(scaled, reference)).toBe(true);
+        for (const l of scaled) expect(Math.abs(l.strike / strikeIncrement(p) - Math.round(l.strike / strikeIncrement(p)))).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it("rejects bad prices", () => {
+    expect(() => scaleStrikes(bull, 0, 100)).toThrow("positive finite");
+    expect(() => scaleStrikes(bull, 100, Number.NaN)).toThrow("positive finite");
   });
 });

@@ -169,7 +169,7 @@ export function BottomNav<T extends string>({ items, active, onChange, hrefFor }
 
 
 const STATUS = {
-  live: { label: "Live Quote", pill: "bg-mint/15 text-emerald-300", dot: "bg-emerald-400" },
+  live: { label: "Live Price", pill: "bg-mint/15 text-emerald-300", dot: "bg-emerald-400" },
   demo: { label: "Demo Data", pill: "bg-amber-400/15 text-amber-200", dot: "bg-amber-300" },
   custom: { label: "Custom Price", pill: "bg-sky-400/15 text-sky-200", dot: "bg-sky-300" },
 } as const;
@@ -182,6 +182,26 @@ export function StatusPill({ status, title, bare = false }: { status: PriceStatu
       <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
       {s.label}
     </span>
+  );
+}
+
+export interface PriceSwitch {
+  label: string;
+  title: string;
+  onClick: () => void;
+}
+
+/** Opt-in switch beside the start price: "Use live price ($332.67)" / "Back to custom ($100.00)". */
+export function PriceSwitchButton({ action }: { action: PriceSwitch }) {
+  return (
+    <button
+      type="button"
+      onClick={action.onClick}
+      title={action.title}
+      className="num inline-flex h-7 items-center whitespace-nowrap rounded-full border border-white/20 px-2.5 text-xs font-semibold text-sky-200 transition-[color,background-color,border-color] duration-200 hover:border-white/40 hover:bg-white/10 hover:text-white"
+    >
+      {action.label}
+    </button>
   );
 }
 

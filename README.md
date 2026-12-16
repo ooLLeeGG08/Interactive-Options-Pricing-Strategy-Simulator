@@ -114,8 +114,13 @@ tests/              pytest suite: engine/strategy math + headless app smoke test
 ## Tests
 
 ```bash
-pytest
+pytest                      # engine, strategies, Greeks edge cases, API
+cd web && npm run check     # typecheck (tsc) + lint (oxlint) + unit tests (Vitest)
 ```
+
+The web client owns the strategy as a legs array (`web/src/strategy.ts`): tiles load a template, strike
+steppers and price changes edit it, and `/api/simulate` prices exactly those legs. Templates are checked
+against `strategies.py` through a shared fixture (`web/src/__fixtures__/templates.json`).
 
 Covers put-call parity (≤1e-6), intrinsic value at expiry, zero/negative volatility, invalid inputs, Greeks vs.
 finite differences, analytical max profit/loss/break-evens for all four strategies, Monte Carlo reproducibility and

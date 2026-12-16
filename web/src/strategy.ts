@@ -196,3 +196,30 @@ export function keepsOrder(legs: LegSpec[], reference: LegSpec[]): boolean {
   }
   return true;
 }
+
+/* ------------------------------------------------------------------ price changes */
+
+/**
+ * Re-base a strategy on a new stock price: every strike is multiplied by `newSpot / oldSpot`,
+ * rounded to the strike grid for the new price, then nudged apart (one grid step) wherever
+ * rounding collapsed or crossed two strikes. Shared strikes (a straddle) stay shared.
+ */
+export function scaleStrikes(legs: LegSpec[], oldSpot: number, newSpot: number): LegSpec[] {
+  if (!(oldSpot > 0) || !(newSpot > 0) || !Number.isFinite(oldSpot) || !Number.isFinite(newSpot)) {
+    throw new Error("prices must be positive finite numbers");
+  }
+  const inc = strikeIncrement(newSpot);
+  const ratio = newSpot / oldSpot;
+  const groups = strikeGroups(legs);
+  const strikes: number[] = [];
+  let prev = 0;
+  for (const g of groups) {
+    let k = roundStrike(g.strike * ratio, inc);
+    if (k <= prev + SAME) k = round2(prev + inc);
+    strikes.push(k);
+    prev = k;
+  }
+  const out = legs.map((l) => ({ ...l }));
+  groups.forEach((g, n) => g.legs.forEach((i) => (out[i].strike = strikes[n])));
+  return out;
+}

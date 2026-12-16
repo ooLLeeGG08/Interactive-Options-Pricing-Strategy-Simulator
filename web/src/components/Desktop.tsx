@@ -9,7 +9,7 @@ import { HeroStats } from "./Hero";
 import { ControlCard, RewardCard } from "./Simulator";
 import { OUTLOOK_ICON } from "./Tabs";
 import { TickerSearch } from "./TickerSearch";
-import { Card, CardTitle, ModeToggle, PriceEdit, StatusPill } from "./ui";
+import { Card, CardTitle, ModeToggle, PriceEdit, PriceSwitchButton, StatusPill, type PriceSwitch } from "./ui";
 
 export type Tab = "sim" | "watch" | "scen" | "pro";
 
@@ -53,6 +53,8 @@ export interface DesktopProps {
   onChartMode: () => void;
   status: PriceStatus | null;
   onPrice: (spot: number) => void;
+  /** Opt-in: start from the ticker's quote, or go back to the custom price. */
+  priceSwitch: PriceSwitch | null;
   /** Watchlist: default tickers then the ones the user searched for. */
   watchlist: { ticker: string; removable: boolean }[];
   onRemoveTicker: (ticker: string) => void;
@@ -115,7 +117,7 @@ function TopBar(p: DesktopProps) {
               {q.ticker}
               {q.exchange && ` • ${q.exchange}`} •{" "}
             </span>
-            {p.status && <StatusPill bare status={p.status} title={p.status === "custom" ? "You set this stock price yourself." : q.note} />}
+            {p.status && <StatusPill bare status={p.status} title={p.status === "custom" ? `${q.ticker} selected. The simulator starts from your own price.` : q.note} />}
           </span>
         )}
 
@@ -429,6 +431,7 @@ function ChartCard(p: GridProps) {
             <span>
               → what-if {usd(w.price)} ({pct(w.move_pct)}) · {dayText}
             </span>
+            {p.priceSwitch && <PriceSwitchButton action={p.priceSwitch} />}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">

@@ -2,7 +2,7 @@ import { Search } from "lucide-react";
 import type { PriceStatus, Quote, SimResult } from "../api";
 import { moodLabel, pct, splitUsd, usd, whenLabel } from "../format";
 import { PayoffChart } from "./charts";
-import { PriceEdit, StatusPill } from "./ui";
+import { PriceEdit, PriceSwitchButton, StatusPill, type PriceSwitch } from "./ui";
 import { TickerSearch } from "./TickerSearch";
 
 interface HeroProps {
@@ -17,9 +17,10 @@ interface HeroProps {
   searchRef: React.RefObject<HTMLInputElement | null>;
   status: PriceStatus | null;
   onPrice: (spot: number) => void;
+  priceSwitch: PriceSwitch | null;
 }
 
-export function Hero({ quote, data, compact, title, quickPicks, onSearch, onTarget, searchRef, status, onPrice }: HeroProps) {
+export function Hero({ quote, data, compact, title, quickPicks, onSearch, onTarget, searchRef, status, onPrice, priceSwitch }: HeroProps) {
   return (
     <header
       className="on-dark relative px-5 pb-12 text-white"
@@ -38,7 +39,7 @@ export function Hero({ quote, data, compact, title, quickPicks, onSearch, onTarg
       ) : (
         <>
           <h1 className="sr-only">Trade Lab</h1>
-          <Readout data={data} quote={quote} onPrice={onPrice} />
+          <Readout data={data} quote={quote} onPrice={onPrice} priceSwitch={priceSwitch} />
           <div className="mt-3">
             {data ? (
               <PayoffChart
@@ -77,7 +78,7 @@ function TopBar({ quote, status, onSearchClick }: { quote: Quote | null; status:
         <span className="truncate rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold tracking-wide" translate="no">
           {quote ? `${quote.ticker}${quote.exchange ? ` • ${quote.exchange}` : ""}` : "Loading…"}
         </span>
-        {quote && status && <StatusPill status={status} title={status === "custom" ? "You set this stock price yourself." : quote.note} />}
+        {quote && status && <StatusPill status={status} title={status === "custom" ? `${quote.ticker} selected. The simulator starts from your own price.` : quote.note} />}
       </div>
       <button
         type="button"
@@ -91,7 +92,7 @@ function TopBar({ quote, status, onSearchClick }: { quote: Quote | null; status:
   );
 }
 
-function Readout({ data, quote, onPrice }: { data: SimResult | null; quote: Quote | null; onPrice: (spot: number) => void }) {
+function Readout({ data, quote, onPrice, priceSwitch }: { data: SimResult | null; quote: Quote | null; onPrice: (spot: number) => void; priceSwitch: PriceSwitch | null }) {
   if (!data || !quote) {
     return (
       <div className="mt-6 space-y-3" aria-hidden="true">
@@ -123,6 +124,7 @@ function Readout({ data, quote, onPrice }: { data: SimResult | null; quote: Quot
         </span>
         <PriceEdit value={data.inputs.spot} onSave={onPrice} />
         <span>· {whenLabel(whatif.days_passed, data.inputs.expiry_days, "day")}</span>
+        {priceSwitch && <PriceSwitchButton action={priceSwitch} />}
       </p>
     </div>
   );
