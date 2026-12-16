@@ -376,8 +376,8 @@ function MarketInputs({ quote, spot, vol, rate, onMarket, onRefresh }: Omit<ProP
       if (!Number.isFinite(v) || v < f.min || v > f.max) {
         setError(`${f.label} must be between ${f.min} and ${f.max.toLocaleString("en-US")}. Enter a number in that range.`);
         setInvalid(f.key);
-        (e.currentTarget as HTMLFormElement).elements.namedItem(f.key) instanceof HTMLInputElement &&
-          ((e.currentTarget as HTMLFormElement).elements.namedItem(f.key) as HTMLInputElement).focus();
+        const field = (e.currentTarget as HTMLFormElement).elements.namedItem(f.key);
+        if (field instanceof HTMLInputElement) field.focus();
         return;
       }
     }
